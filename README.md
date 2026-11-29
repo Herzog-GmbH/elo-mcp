@@ -267,6 +267,8 @@ Fallen der IX-API, auf die wir beim Bau gestoßen sind, stehen in [docs/FALLEN.m
 
 ## Mitmachen
 
+Hilft euch der Server, freuen wir uns über einen ⭐ oben rechts auf der Seite: So finden ihn andere ELO-Admins leichter. Noch mehr hilft uns eine kurze Rückmeldung als [Issue](https://github.com/Herzog-GmbH/elo-mcp/issues): wofür ihr ihn nutzt und was euch fehlt.
+
 Issues und Pull Requests sind willkommen, gern auch mit Erfahrungen aus anderen ELO-Versionen. Bitte keine internen Daten (Hostnamen, Benutzer, Objekt-IDs, Mandantennamen) in Issues, Logs oder Testdateien. Vor einem Pull Request `test\offline.ps1` laufen lassen. Sicherheitslücken bitte nicht öffentlich melden, sondern wie in [SECURITY.md](SECURITY.md) beschrieben.
 
 ## Lizenz und Marken
