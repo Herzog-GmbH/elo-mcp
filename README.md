@@ -101,6 +101,19 @@ Alle Schalter stehen hinter dem Skriptpfad in der Client-Konfiguration.
 | `-Name <name>`, `-Name2 <name>` | Kurznamen der beiden Archive für den Parameter `archiv`, z. B. `Produktiv` und `Test` (Standard `1` und `2`) |
 | `-Schreiben2`, `-Bauen2` | Stufen nur für das zweite Archiv |
 | `-CredentialFile2 <pfad>`, `-Archiv2 "<name>"` | Zugangsdaten (Standard: dieselben wie fürs erste) und Archivname für das zweite Archiv |
+| `-EloAuth`, `-EloAuth2` | Anmeldung über ELOauth (Entra ID / OpenID Connect im Browser) statt Zugangsdatei, siehe unten |
+| `-Sso`, `-Sso2` | Anmeldung mit dem Windows-Konto (Kerberos/NTLM), wenn der Indexserver das annimmt |
+
+### Anmeldung über Entra ID (ELOauth)
+
+Meldet sich der ELO Client über ein Microsoft-Anmeldefenster an, nutzt das Archiv das ELOauth-Plugin des Indexservers. Dafür gibt es kein Passwort, das man hinterlegen könnte:
+
+1. Einmalig `.\Connect-EloAuth.ps1 -IxUrl <IX-URL>` ausführen. Der Browser öffnet sich, mit SSO läuft die Anmeldung meist von allein durch.
+2. Im Startbefehl `-EloAuth` statt `-CredentialFile` angeben (für ein zweites Archiv `-EloAuth2`).
+
+elo-mcp verwendet danach die zuletzt geholte ELO-Sitzung weiter und prüft beim Java-Start, ob der Indexserver sie noch annimmt. Ist sie abgelaufen, öffnet sich der Browser erneut. Refresh-Token (sofern der Server eins liefert) und Sitzung liegen DPAPI-verschlüsselt unter `%LOCALAPPDATA%\elo-mcp\eloauth-*.txt`.
+
+Hinweis: elo-mcp meldet sich dabei mit der Client-Kennung des ELO Java Client an. Für den Dauerbetrieb besser eine eigene Kennung beim ELO-Partner einrichten lassen und in `src\eloauth.ps1` (`$ELOAUTH_CLIENT_ID`) eintragen.
 
 ### Zwei Archive
 

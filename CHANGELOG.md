@@ -1,5 +1,12 @@
 # Änderungen
 
+## Unveröffentlicht
+
+- **Anmeldung über Entra ID (ELOauth):** `-EloAuth` bzw. `-EloAuth2` und `Connect-EloAuth.ps1`. Ablauf wie beim ELO Java Client: Browser, Rückruf auf `localhost`, Code gegen ELO-Sitzung tauschen (PKCE). Die Sitzung wird DPAPI-verschlüsselt zwischengespeichert und beim Java-Start geprüft; ist sie abgelaufen, öffnet sich der Browser erneut.
+- **Anmeldung mit dem Windows-Konto:** `-Sso` bzw. `-Sso2` (vorher nur möglich, wenn keine Zugangsdatei existierte).
+- Anmeldeart je Archiv: Ein Eintrag kann z. B. Entra (Archiv 1) und Benutzer/Passwort (Archiv 2) mischen.
+- `.gitignore`: auch `elo-*.xml` und `eloauth-*.txt`.
+
 ## 0.17.0 – 2026-11-25
 
 - **Anzeigeprofile des ELO Client**, zwei neue Werkzeuge in `src/elo-mcp-anzeigeprofile.js` (jetzt 64). Anlass: Alle Freigeber eines Rechnungsworkflows sollen dieselbe Ansicht (Inhalt, Aufgabe/Formular, Feed) bekommen, ohne dass jeder sie selbst einstellt, wie im Dialog „Anzeigeprofile verwalten“ mit „Benutzer auswählen“.
