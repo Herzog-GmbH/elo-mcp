@@ -9,7 +9,8 @@
   Schalter kommen als "true" bzw. "false".
 
   Zugangsdaten stehen nicht in den Einstellungen. Die legt der Anwender vorher einmal mit
-  Set-EloCredential.ps1 an (DPAPI), genau wie ohne Paket.
+  Set-EloCredential.ps1 an (DPAPI), genau wie ohne Paket. Mit "Anmeldung ueber Entra ID (ELOauth)"
+  braucht es keine Zugangsdatei, dann meldet sich elo-mcp.ps1 im Browser an (oder vorher Connect-EloAuth.ps1).
 #>
 $ErrorActionPreference = "Stop"
 
@@ -45,6 +46,9 @@ $v = Pfad "ELO_MCPB_CLIENT_DIR" "Ordner des ELO Client" "Container"; if ($v) { $
 $v = Wert "ELO_MCPB_ARCHIV";          if ($v) { $p.Archiv = $v }
 if (Schalter "ELO_MCPB_SCHREIBEN") { $p.Schreiben = $true }
 if (Schalter "ELO_MCPB_BAUEN")     { $p.Bauen = $true }
+if (Schalter "ELO_MCPB_ELOAUTH")   { $p.EloAuth = $true }
+$v = Wert "ELO_MCPB_ELOAUTH_PROVIDER";  if ($v) { $p.EloAuthProvider = $v }
+$v = Wert "ELO_MCPB_ELOAUTH_CLIENT_ID"; if ($v) { $p.EloAuthClientId = $v }
 
 # Zweites Archiv nur mit IX-URL; die uebrigen Felder dafuer bleiben sonst unbeachtet.
 $v = Wert "ELO_MCPB_IX_URL2"
@@ -56,11 +60,13 @@ if ($v) {
   $v = Wert "ELO_MCPB_ARCHIV2"; if ($v) { $p.Archiv2 = $v }
   if (Schalter "ELO_MCPB_SCHREIBEN2") { $p.Schreiben2 = $true }
   if (Schalter "ELO_MCPB_BAUEN2")     { $p.Bauen2 = $true }
+  if (Schalter "ELO_MCPB_ELOAUTH2")   { $p.EloAuth2 = $true }
 }
 
 # Nicht an Java weiterreichen; elo-mcp.ps1 setzt seine eigenen Variablen.
 foreach ($n in "IX_URL", "CREDENTIAL_FILE", "CLIENT_DIR", "ARCHIV", "SCHREIBEN", "BAUEN",
-               "NAME", "IX_URL2", "NAME2", "CREDENTIAL_FILE2", "ARCHIV2", "SCHREIBEN2", "BAUEN2") {
+               "ELOAUTH", "ELOAUTH_PROVIDER", "ELOAUTH_CLIENT_ID",
+               "NAME", "IX_URL2", "NAME2", "CREDENTIAL_FILE2", "ARCHIV2", "SCHREIBEN2", "BAUEN2", "ELOAUTH2") {
   Remove-Item "env:ELO_MCPB_$n" -ErrorAction SilentlyContinue
 }
 

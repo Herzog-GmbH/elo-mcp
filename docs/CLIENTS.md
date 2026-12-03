@@ -26,7 +26,7 @@ In den JSON-Vorlagen unten kommen dieselben Schalter einfach ans Ende von `args`
 ## Claude Desktop
 Am einfachsten als Paket (`elo-mcp-<version>.mcpb` aus dem Release), siehe [README](../README.md#claude-desktop-als-paket-installieren). Die IX-URL und die Stufen stellt ihr dann in den Einstellungen der Erweiterung ein, Pfade am besten über „Durchsuchen". Meldet Claude Desktop „Verbindung zum Erweiterungs-Server nicht möglich", steht der Grund in `mcp-server-ELO-MCP-Server.log` im Log-Ordner von Claude Desktop.
 
-Von Hand in `%APPDATA%\Claude\claude_desktop_config.json`:
+Von Hand in `claude_desktop_config.json` (am schnellsten über Einstellungen → Entwickler → Konfiguration bearbeiten). Bei der klassischen Installation liegt sie unter `%APPDATA%\Claude`, beim MSIX-Paket (Store bzw. neuer Installer) unter `%LOCALAPPDATA%\Claude-Data\claude_<paket>`:
 ```json
 {
   "mcpServers": {
@@ -45,7 +45,10 @@ Von Hand in `%APPDATA%\Claude\claude_desktop_config.json`:
 [mcp_servers.elo]
 command = "powershell"
 args = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", 'C:\Tools\elo-mcp\elo-mcp.ps1', "-IxUrl", "https://elo.example.com:9093/ix-Archiv/ix"]
+startup_timeout_sec = 60
+tool_timeout_sec = 300
 ```
+Die längeren Zeitgrenzen braucht der erste Start bzw. eine Anmeldung im Browser (`-EloAuth`).
 
 ## VS Code / GitHub Copilot (Agent-Modus)
 `.vscode/mcp.json` im Arbeitsordner oder in der Benutzerkonfiguration:

@@ -1,6 +1,8 @@
 # Zugangsdaten - liegen standardmaessig unter %LOCALAPPDATA%\elo-mcp, nie im Repo
 elo-credential*.xml
 *.credential.xml
+# ELOauth: Refresh-Token und zwischengespeicherte Sitzung
+eloauth-*.txt
 
 # eigene Testaufrufe mit internen IDs
 *.local.json

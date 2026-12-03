@@ -43,6 +43,16 @@ param(
   [switch] $Bauen,
   # Zugangsdaten (DPAPI-verschluesselt), angelegt mit Set-EloCredential.ps1.
   [string] $CredentialFile = (Join-Path $env:LOCALAPPDATA "elo-mcp\elo-credential.xml"),
+  # Anmeldung per SSO mit dem Windows-Konto statt mit Zugangsdaten (-CredentialFile wird ignoriert). Fuer Archiv 2: -Sso2.
+  [switch] $Sso,
+  # Anmeldung ueber ELOauth (Entra ID / OpenID Connect im Browser, wie der ELO Java Client). Fuer Archiv 2: -EloAuth2.
+  # Einmalig Connect-EloAuth.ps1 ausfuehren; danach verwendet elo-mcp die gespeicherte Sitzung bzw. meldet sich neu an.
+  [switch] $EloAuth,
+  # Nur mit -EloAuth: Kennung des Identitaetsanbieters im Plugin auth2, falls dort mehrere eingerichtet sind.
+  [string] $EloAuthProvider,
+  # Nur mit -EloAuth: Client-Kennung beim Plugin auth2. Standard WCLB, die Kennung des ELO Java Client.
+  # Eine eigene richtet der ELO-Partner bzw. -Administrator ein.
+  [string] $EloAuthClientId,
   # Ordner des ELO Client bzw. ELO Java Client (mit jre\bin\java.exe und lib\). Standard: unter Programme suchen.
   [string] $ClientDir,
   # Optionaler Name des Archivs fuer die Hinweise an die KI, z. B. "der Muster GmbH (Test)".
@@ -57,6 +67,12 @@ param(
   [switch] $Bauen2,
   # Zugangsdaten fuer das zweite Archiv. Standard: dieselbe Datei wie fuer das erste.
   [string] $CredentialFile2,
+  [switch] $Sso2,
+  [switch] $EloAuth2,
+  # Identitaetsanbieter fuer das zweite Archiv (Standard: keiner).
+  [string] $EloAuthProvider2,
+  # Client-Kennung fuer das zweite Archiv. Standard: dieselbe wie fuer das erste.
+  [string] $EloAuthClientId2,
   [string] $Archiv2,
   # Hausregel mancher Archive: Textfelder, deren Name auf DAT/DATUM endet, bekommen Datumsangaben als JJJJMMTT.
   [switch] $TextDatumJJJJMMTT,
@@ -78,12 +94,14 @@ if (-not $IxUrl) { Log "Keine IX-URL. -IxUrl https://<server>:<port>/ix-<archiv>
 # ---------- Archive ----------
 $archive = New-Object System.Collections.ArrayList
 [void] $archive.Add(@{ Name = $(if ($Name) { $Name.Trim() } else { "1" }); IxUrl = $IxUrl; CredentialFile = $CredentialFile
-                       Schreiben = [bool] $Schreiben; Bauen = [bool] $Bauen; Text = $Archiv })
+                       Schreiben = [bool] $Schreiben; Bauen = [bool] $Bauen; Text = $Archiv; Sso = [bool] $Sso; EloAuth = [bool] $EloAuth
+                       Provider = $EloAuthProvider; ClientId = $EloAuthClientId })
 if ($IxUrl2) {
   [void] $archive.Add(@{ Name = $(if ($Name2) { $Name2.Trim() } else { "2" }); IxUrl = $IxUrl2
                          CredentialFile = $(if ($CredentialFile2) { $CredentialFile2 } else { $CredentialFile })
-                         Schreiben = [bool] $Schreiben2; Bauen = [bool] $Bauen2; Text = $Archiv2 })
-} elseif ($Name2 -or $Schreiben2 -or $Bauen2 -or $CredentialFile2 -or $Archiv2) {
+                         Schreiben = [bool] $Schreiben2; Bauen = [bool] $Bauen2; Text = $Archiv2; Sso = [bool] $Sso2; EloAuth = [bool] $EloAuth2
+                         Provider = $EloAuthProvider2; ClientId = $(if ($EloAuthClientId2) { $EloAuthClientId2 } else { $EloAuthClientId }) })
+} elseif ($Name2 -or $Schreiben2 -or $Bauen2 -or $CredentialFile2 -or $Archiv2 -or $Sso2 -or $EloAuth2 -or $EloAuthProvider2 -or $EloAuthClientId2) {
   Log "Angaben fuer das zweite Archiv ohne -IxUrl2."; exit 1
 }
 $mehrere = $archive.Count -gt 1
@@ -91,6 +109,13 @@ if ($mehrere) {
   if ($archive[0].Name -eq $archive[1].Name) { Log "Beide Archive heissen '$($archive[0].Name)'. -Name und -Name2 verschieden setzen."; exit 1 }
   if ($Direkt) { Log "-Direkt geht nur mit einem Archiv."; exit 1 }
 }
+foreach ($a in $archive) {
+  if ($a.Sso -and $a.EloAuth) { Log "SSO und ELOauth schliessen sich aus$(if ($mehrere) { " (Archiv '$($a.Name)')" })."; exit 1 }
+  if ($a.Sso -or $a.EloAuth) { $a.CredentialFile = $null }
+}
+# ELOauth nur laden, wenn ein Archiv es nutzt.
+$mitEloAuth = [bool] ($archive | Where-Object { $_.EloAuth })
+if ($mitEloAuth) { . (Join-Path $srcDir "eloauth.ps1") }
 
 $kandidaten = @()
 if ($ClientDir) { $kandidaten += $ClientDir }
@@ -102,7 +127,7 @@ $clientDir = $kandidaten | Where-Object { Test-Path (Join-Path $_ "jre\bin\java.
 if (-not $clientDir) { Log "ELO Client (bzw. ELO Java Client) nicht gefunden (gesucht: $($kandidaten -join '; ')). Mit -ClientDir angeben."; exit 1 }
 
 foreach ($a in $archive) {
-  if (-not (Test-Path $a.CredentialFile)) {
+  if ($a.CredentialFile -and -not (Test-Path $a.CredentialFile)) {
     Log "Keine Zugangsdaten unter $($a.CredentialFile)$(if ($mehrere) { " (Archiv '$($a.Name)')" }). Einmalig ausfuehren: $mcpDir\Set-EloCredential.ps1"
     exit 1
   }
@@ -161,22 +186,38 @@ if ($mehrere) {
 $archivNach = @{}   # Name -> Archiv, Gross-/Kleinschreibung egal
 foreach ($a in $archive) { $archivNach[$a.Name] = $a }
 
+# Anmeldedaten fuer Java: Benutzer/Passwort, ELOauth-Sitzung oder nichts (SSO, Katalog).
+$ANMELDE_VARS = @("ELO_USER", "ELO_PASS", "ELO_JSESSION", "ELO_TICKET")
+# -Frisch: bei ELOauth keine gespeicherte Sitzung verwenden. Zwischenspeicher = $true, wenn die Sitzung von dort kam.
+function Anmeldung($a, [switch] $Frisch) {
+  if ($a -and $a.EloAuth) {
+    $t = EloAuth-Sitzung $a.IxUrl $a.Provider $a.ClientId -Browser -OhneZwischenspeicher:$Frisch
+    Log "ELOauth: Sitzung $(if ($t.ausZwischenspeicher) { 'aus dem Zwischenspeicher' } else { 'neu geholt' })$(if ($t.username) { " fuer $($t.username)" })$(Zusatz $a.Name)"
+    return @{ ELO_JSESSION = [string] $t.jSession; ELO_TICKET = [string] $t.ticket; Zwischenspeicher = [bool] $t.ausZwischenspeicher }
+  }
+  if ($a -and $a.CredentialFile) {
+    $cred = Import-CliXml $a.CredentialFile
+    return @{ ELO_USER = $cred.UserName; ELO_PASS = $cred.GetNetworkCredential().Password }
+  }
+  return @{}
+}
+function Zusatz([string] $schluessel) { if ($mehrere) { " (Archiv '$schluessel')" } else { "" } }
+
 if ($Direkt) {
   $umgebung = $archive[0].Umgebung
-  $cred = Import-CliXml $CredentialFile
   foreach ($k in $umgebung.Keys) {
     if ($null -ne $umgebung[$k]) { Set-Item "env:$k" $umgebung[$k] } else { Remove-Item "env:$k" -ErrorAction SilentlyContinue }
   }
-  $env:ELO_USER = $cred.UserName
-  $env:ELO_PASS = $cred.GetNetworkCredential().Password
+  # Ohne Vorschalt laesst sich eine gespeicherte Sitzung nicht vorab pruefen, also immer eine neue holen.
+  $anmeldung = Anmeldung $archive[0] -Frisch
+  foreach ($k in $ANMELDE_VARS) { if ($anmeldung[$k]) { Set-Item "env:$k" $anmeldung[$k] } else { Remove-Item "env:$k" -ErrorAction SilentlyContinue } }
   try {
     # Start-Process -NoNewWindow: stdin/stdout gehen direkt an Java, PowerShell kodiert und puffert nichts.
     $p = Start-Process -FilePath $javaExe -ArgumentList $argList -NoNewWindow -Wait -PassThru
     exit $p.ExitCode
   }
   finally {
-    $env:ELO_PASS = $null
-    $env:ELO_USER = $null
+    foreach ($k in $ANMELDE_VARS) { Remove-Item "env:$k" -ErrorAction SilentlyContinue }
   }
 }
 
@@ -210,8 +251,6 @@ $script:laeufe = @{}
 $script:cache = $null
 $KATALOG_NAME = "#katalog"   # nicht $KATALOG: PowerShell-Variablen sind nicht case-sensitiv, das waere $katalog
 
-function Zusatz([string] $schluessel) { if ($mehrere) { " (Archiv '$schluessel')" } else { "" } }
-
 # Eine Anfrage an Java, eine Antwortzeile zurueck ($null, wenn Java weg ist).
 function An-Java($l, [string] $zeile) {
   try { $l.w.WriteLine($zeile); return $l.p.StandardOutput.ReadLine() }
@@ -227,8 +266,9 @@ function Ergebnis([string] $zeile, [string] $id) {
   throw "unerwartete Antwort von Java auf $id`: $(if ($zeile) { $zeile.Substring(0, [Math]::Min(200, $zeile.Length)) } else { '(keine)' })"
 }
 
-# $credFile leer: ohne Zugangsdaten (nur fuer den Katalog, der nie an ELO geht).
-function Start-Java([string] $schluessel, $umgebung, [string] $credFile) {
+# $a leer: ohne Anmeldung (nur fuer den Katalog, der nie an ELO geht).
+# -Frisch: bei ELOauth keine gespeicherte Sitzung verwenden (zweiter Versuch, wenn sie abgelaufen war).
+function Start-Java([string] $schluessel, $umgebung, $a, [switch] $Frisch) {
   $psi = New-Object System.Diagnostics.ProcessStartInfo
   $psi.FileName = $javaExe
   $psi.Arguments = $argList -join " "
@@ -238,13 +278,10 @@ function Start-Java([string] $schluessel, $umgebung, [string] $credFile) {
   $psi.StandardOutputEncoding = $utf8
   $e = $psi.EnvironmentVariables
   foreach ($k in $umgebung.Keys) { if ($null -ne $umgebung[$k]) { $e[$k] = $umgebung[$k] } else { $e.Remove($k) } }
-  if ($credFile) {
-    $cred = Import-CliXml $credFile
-    $e["ELO_USER"] = $cred.UserName
-    $e["ELO_PASS"] = $cred.GetNetworkCredential().Password
-  } else { $e.Remove("ELO_USER"); $e.Remove("ELO_PASS") }
+  $anmeldung = Anmeldung $a -Frisch:$Frisch
+  foreach ($k in $ANMELDE_VARS) { if ($anmeldung[$k]) { $e[$k] = $anmeldung[$k] } else { $e.Remove($k) } }
   $p = [System.Diagnostics.Process]::Start($psi)
-  $e.Remove("ELO_PASS")
+  foreach ($k in $ANMELDE_VARS) { $e.Remove($k) }
   # Process.StandardInput nimmt [Console]::InputEncoding; deshalb eigener UTF-8-Schreiber auf denselben Strom.
   $w = New-Object System.IO.StreamWriter($p.StandardInput.BaseStream, $utf8)
   $w.AutoFlush = $true
@@ -261,7 +298,25 @@ function Start-Java([string] $schluessel, $umgebung, [string] $credFile) {
     if ($antwort -and $antwort.StartsWith('{"jsonrpc":"2.0","id":null,')) { $antwort = $p.StandardOutput.ReadLine() }
     [void](Ergebnis $antwort "vorschalt-start")
     $w.WriteLine('{"jsonrpc":"2.0","method":"notifications/initialized"}')
+    # Gespeicherte ELOauth-Sitzung: einmal pruefen, ob der Indexserver sie noch annimmt.
+    $probe = "gueltig"
+    if ($anmeldung.Zwischenspeicher) {
+      $antwort = An-Java $l '{"jsonrpc":"2.0","id":"vorschalt-pruefen","method":"tools/call","params":{"name":"elo_whoami","arguments":{}}}'
+      $probe = EloAuth-Probe $antwort "vorschalt-pruefen"
+    }
   } catch { Stop-Java $schluessel "Start fehlgeschlagen"; throw }
+  if ($probe -eq "abgelehnt") {
+    # Nur wenn der Indexserver die Sitzung ablehnt: verwerfen und neu holen (Refresh-Token, sonst Browser).
+    Stop-Java $schluessel "gespeicherte Sitzung abgelaufen"
+    EloAuth-Verwerfen $a.IxUrl
+    return Start-Java $schluessel $umgebung $a -Frisch
+  }
+  if ($probe -ne "gueltig") {
+    # Anderer Fehler (Indexserver nicht erreichbar, Zeitueberschreitung): Sitzung behalten, nicht in den Browser.
+    Stop-Java $schluessel "Pruefung der Sitzung fehlgeschlagen"
+    $m = [regex]::Match([string] $antwort, '"text":"((?:[^"\\]|\\.){0,300})')
+    throw "ELOauth: Pruefung der gespeicherten Sitzung fehlgeschlagen ($(if ($m.Success) { $m.Groups[1].Value } else { 'keine Antwort von Java' })). Die Sitzung bleibt gespeichert, spaeter erneut versuchen."
+  }
   Log "Java gestartet (PID $($p.Id))$(Zusatz $schluessel)"
   return $l
 }
@@ -281,7 +336,7 @@ function Stop-Java([string] $schluessel, [string] $grund) {
 function Java-Bereit($a) {
   $l = $script:laeufe[$a.Name]
   if ($l -and $l.p.HasExited) { Log "Java unerwartet beendet (Exit $($l.p.ExitCode))$(Zusatz $a.Name)"; $script:laeufe.Remove($a.Name); $l = $null }
-  if (-not $l) { $l = Start-Java $a.Name $a.Umgebung $a.CredentialFile }
+  if (-not $l) { $l = Start-Java $a.Name $a.Umgebung $a }
   return $l
 }
 
@@ -294,16 +349,18 @@ function Cache {
       return $script:cache
     }
   }
-  # Fehlt oder ist veraltet: einmal bei Java holen. Bei einem Archiv bleibt Java danach bis zum Leerlauf
-  # stehen; der Katalog-Prozess bei mehreren Archiven endet sofort.
+  # Fehlt oder ist veraltet: einmal bei Java holen. Bei einem Archiv mit Zugangsdatei oder SSO bleibt
+  # Java danach bis zum Leerlauf stehen. Bei mehreren Archiven und bei ELOauth holt ein Java ohne Anmeldung
+  # die Liste und endet sofort: Sonst oeffnete sich mit abgelaufener Sitzung schon beim Verbinden der Browser.
   Log "Werkzeugliste neu von Java holen: $cacheFile"
-  if ($mehrere) { $l = Start-Java $KATALOG_NAME $katalog $null } else { $l = Java-Bereit $archive[0] }
+  $ohneAnmeldung = $mehrere -or $archive[0].EloAuth
+  if ($ohneAnmeldung) { $l = Start-Java $KATALOG_NAME $katalog $null } else { $l = Java-Bereit $archive[0] }
   try {
     $init  = Ergebnis (An-Java $l ('{"jsonrpc":"2.0","id":"vorschalt-init","method":"initialize","params":{"protocolVersion":"' + $PV_STANDARD +
                        '","capabilities":{},"clientInfo":{"name":"elo-mcp-vorschalt","version":"1"}}}')) "vorschalt-init"
     $tools = Ergebnis (An-Java $l '{"jsonrpc":"2.0","id":"vorschalt-tools","method":"tools/list"}') "vorschalt-tools"
   } finally {
-    if ($mehrere) { Stop-Java $KATALOG_NAME "Werkzeugliste geholt" }
+    if ($ohneAnmeldung) { Stop-Java $KATALOG_NAME "Werkzeugliste geholt" }
   }
   $script:cache = @{ init = $init; tools = $tools }
   $tmp = "$cacheFile.$PID.tmp"

@@ -77,7 +77,7 @@ Für Claude Desktop gibt es den Server auch als Paket (MCPB), ohne Git und ohne 
    powershell -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\Downloads\Set-EloCredential.ps1"
    ```
 3. In Claude Desktop unter **Einstellungen → Erweiterungen → Erweiterte Einstellungen → Erweiterung installieren** (Settings → Extensions → Advanced settings → Install Extension) die `.mcpb`-Datei wählen.
-4. **IX-URL** eintragen. Schreiben und Bauen nur bei Bedarf einschalten. Zugangsdatei und Client-Ordner bleiben leer, solange ihr die Standards nutzt. Für ein zweites Archiv (z. B. Test) die Felder „Archiv 2“ ausfüllen und beiden Archiven einen Kurznamen geben, siehe [Zwei Archive](#zwei-archive).
+4. **IX-URL** eintragen. Meldet sich euer ELO Client über Microsoft (Entra ID) an, statt Schritt 2 „Anmeldung über Entra ID (ELOauth)“ einschalten, siehe [Anmeldung über Entra ID](#anmeldung-über-entra-id-eloauth). Schreiben und Bauen nur bei Bedarf einschalten. Zugangsdatei und Client-Ordner bleiben leer, solange ihr die Standards nutzt. Für ein zweites Archiv (z. B. Test) die Felder „Archiv 2“ ausfüllen und beiden Archiven einen Kurznamen geben, siehe [Zwei Archive](#zwei-archive).
 5. In einem neuen Chat „Wer bin ich in ELO?" fragen.
 
 Im Paket stecken nur die Skripte aus diesem Repo (rund 70 KB). Java und die ELO-Bibliotheken kommen wie sonst aus dem installierten ELO Client. Für ein Update installiert ihr einfach die neue `.mcpb`.
@@ -101,6 +101,23 @@ Alle Schalter stehen hinter dem Skriptpfad in der Client-Konfiguration.
 | `-Name <name>`, `-Name2 <name>` | Kurznamen der beiden Archive für den Parameter `archiv`, z. B. `Produktiv` und `Test` (Standard `1` und `2`) |
 | `-Schreiben2`, `-Bauen2` | Stufen nur für das zweite Archiv |
 | `-CredentialFile2 <pfad>`, `-Archiv2 "<name>"` | Zugangsdaten (Standard: dieselben wie fürs erste) und Archivname für das zweite Archiv |
+| `-EloAuth`, `-EloAuth2` | Anmeldung über ELOauth (Entra ID / OpenID Connect im Browser) statt Zugangsdatei, siehe unten |
+| `-EloAuthProvider <id>`, `-EloAuthProvider2 <id>` | Identitätsanbieter im Plugin auth2, nur nötig, wenn dort mehrere eingerichtet sind |
+| `-EloAuthClientId <id>`, `-EloAuthClientId2 <id>` | Client-Kennung beim Plugin auth2 (Standard `WCLB`, die des ELO Java Client; die zweite Standard wie die erste) |
+| `-Sso`, `-Sso2` | Anmeldung mit dem Windows-Konto (Kerberos/NTLM), wenn der Indexserver das annimmt |
+
+### Anmeldung über Entra ID (ELOauth)
+
+Meldet sich der ELO Client über ein Microsoft-Anmeldefenster an, nutzt das Archiv das ELOauth-Plugin des Indexservers. Dafür gibt es kein Passwort, das man hinterlegen könnte:
+
+1. Einmalig `.\Connect-EloAuth.ps1 -IxUrl <IX-URL>` ausführen. Der Browser öffnet sich, mit SSO läuft die Anmeldung meist von allein durch.
+2. Im Startbefehl `-EloAuth` statt `-CredentialFile` angeben (für ein zweites Archiv `-EloAuth2`). Im Paket für Claude Desktop heißt das Feld „Anmeldung über Entra ID (ELOauth)“.
+
+elo-mcp verwendet danach die zuletzt geholte ELO-Sitzung weiter und prüft beim Java-Start, ob der Indexserver sie noch annimmt. Lehnt er sie ab (`ELOIX:2001`), holt elo-mcp eine neue: über das Refresh-Token, sofern der Server eins liefert, sonst im Browser. Das passiert beim ersten Werkzeugaufruf, nicht schon beim Verbinden. Ist der Indexserver nicht erreichbar, bricht der Aufruf mit einer Meldung ab; Sitzung und Refresh-Token bleiben dann gespeichert. Beides liegt DPAPI-verschlüsselt unter `%LOCALAPPDATA%\elo-mcp\eloauth-*.txt`, je Server eine Datei.
+
+Mehrere MCP-Sitzungen desselben Benutzers (z. B. Claude Desktop und Claude Code) teilen sich diese Dateien. Erneuert der Server das Refresh-Token bei jedem Einlösen, kann eine Sitzung damit das Token der anderen ungültig machen; die öffnet dann beim nächsten Neuanmelden den Browser.
+
+Hinweis: Ohne `-EloAuthClientId` meldet sich elo-mcp mit der Client-Kennung des ELO Java Client an. Für den Dauerbetrieb besser eine eigene Kennung vom ELO-Partner bzw. -Administrator einrichten lassen und mit `-EloAuthClientId` (bzw. `Connect-EloAuth.ps1 -ClientId`) angeben.
 
 ### Zwei Archive
 

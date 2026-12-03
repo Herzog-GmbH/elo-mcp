@@ -1,5 +1,16 @@
 # Änderungen
 
+## Unveröffentlicht
+
+- **Anmeldung über Entra ID (ELOauth):** `-EloAuth` bzw. `-EloAuth2` und `Connect-EloAuth.ps1`. Ablauf wie beim ELO Java Client: Browser, Rückruf auf `localhost`, Code gegen ELO-Sitzung tauschen (PKCE mit `state`). Die Sitzung wird DPAPI-verschlüsselt zwischengespeichert und beim Java-Start geprüft. Neu angemeldet wird nur, wenn der Server ablehnt (Token-Endpunkt HTTP 400/401, Indexserver `ELOIX:2001`); ist er nicht erreichbar, bricht der Aufruf mit einer Meldung ab und die Sitzung bleibt.
+- Die Werkzeugliste holt bei ELOauth ein Java ohne Anmeldung (wie bei zwei Archiven). Der Browser öffnet sich dadurch erst beim ersten Werkzeugaufruf, nicht schon beim Verbinden.
+- `-EloAuthClientId`/`-EloAuthClientId2` (Standard `WCLB`, die Kennung des ELO Java Client), `-EloAuthProvider2`; `Connect-EloAuth.ps1 -ClientId`.
+- **Anmeldung mit dem Windows-Konto:** `-Sso` bzw. `-Sso2` (vorher nur möglich, wenn keine Zugangsdatei existierte).
+- Anmeldeart je Archiv: Ein Eintrag kann z. B. Entra (Archiv 1) und Benutzer/Passwort (Archiv 2) mischen.
+- MCPB-Paket: Einstellungen „Anmeldung über Entra ID (ELOauth)“, Identitätsanbieter, Client-Kennung und ELOauth für Archiv 2. `Connect-EloAuth.ps1` und `src/eloauth.ps1` sind im Paket; `tools/build-mcpb.ps1` prüft jetzt auch per `Join-Path` geladene `.ps1`. `elo-mcp.ps1` lädt `src/eloauth.ps1` nur mit `-EloAuth`/`-EloAuth2`.
+- Offline-Test: Prüfungen für URL und Dateien von ELOauth, die Einordnung der Probe und ungültige Schalterkombinationen.
+- `.gitignore`: auch `eloauth-*.txt`.
+
 ## 0.17.0 – 2026-11-25
 
 - **Anzeigeprofile des ELO Client**, zwei neue Werkzeuge in `src/elo-mcp-anzeigeprofile.js` (jetzt 64). Anlass: Alle Freigeber eines Rechnungsworkflows sollen dieselbe Ansicht (Inhalt, Aufgabe/Formular, Feed) bekommen, ohne dass jeder sie selbst einstellt, wie im Dialog „Anzeigeprofile verwalten“ mit „Benutzer auswählen“.
