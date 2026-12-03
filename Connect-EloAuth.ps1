@@ -15,14 +15,16 @@
 param(
   [Parameter(Mandatory = $true)] [string] $IxUrl,
   # Kennung des Identitaetsanbieters im Plugin auth2, falls dort mehrere eingerichtet sind.
-  [string] $Provider
+  [string] $Provider,
+  # Client-Kennung beim Plugin auth2, wie -EloAuthClientId von elo-mcp.ps1. Standard WCLB (ELO Java Client).
+  [string] $ClientId
 )
 
 $ErrorActionPreference = "Stop"
 function Log([string] $m) { Write-Host $m }
 . (Join-Path $PSScriptRoot "src\eloauth.ps1")
 
-$t = EloAuth-Sitzung $IxUrl $Provider -Browser -Neu
+$t = EloAuth-Sitzung $IxUrl $Provider $ClientId -Browser -Neu
 Write-Host ""
 Write-Host "Angemeldet$(if ($t.username) { " als $($t.username)" })."
 if ($t.refresh_token) { Write-Host "Refresh-Token gespeichert: $(EloAuth-Datei $IxUrl)" }

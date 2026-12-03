@@ -59,6 +59,8 @@ $inhalt = [ordered]@{
   "mcpb-start.ps1"        = "mcpb\mcpb-start.ps1"
   "elo-mcp.ps1"           = "elo-mcp.ps1"
   "Set-EloCredential.ps1" = "Set-EloCredential.ps1"
+  "Connect-EloAuth.ps1"   = "Connect-EloAuth.ps1"
+  "src/eloauth.ps1"       = "src\eloauth.ps1"
   "src/elo.js"            = "src\elo.js"
   "src/elo-mcp.js"        = "src\elo-mcp.js"
   "src/elo-mcp-schreiben.js" = "src\elo-mcp-schreiben.js"
@@ -77,9 +79,18 @@ $inhalt = [ordered]@{
   "README.md"             = "README.md"
 }
 
-# Was elo-mcp.ps1 laedt, muss drin sein.
+# Was die Skripte im Paket laden, muss drin sein: die .js-Quellen von elo-mcp.ps1 und alle per Join-Path
+# eingebundenen Dateien (Dot-Sourcing wie src\eloauth.ps1, Aufrufe wie elo-mcp.ps1 aus mcpb-start.ps1).
 foreach ($s in [regex]::Matches((Text "elo-mcp.ps1"), '"(elo[a-z-]*\.js)"')) {
   if (-not $inhalt.Contains("src/" + $s.Groups[1].Value)) { throw "elo-mcp.ps1 laedt src\$($s.Groups[1].Value), das fehlt im Paket" }
+}
+foreach ($ziel in @($inhalt.Keys | Where-Object { $_ -match '\.ps1$' })) {
+  $ordner = if ($ziel.Contains("/")) { $ziel.Substring(0, $ziel.LastIndexOf("/") + 1) } else { "" }
+  foreach ($s in [regex]::Matches((Text $inhalt[$ziel]), 'Join-Path\s+\$(\w+)\s+"([\w.\\-]+\.(?:ps1|js))"')) {
+    # $srcDir zeigt auf src\, alles andere ($mcpDir, $PSScriptRoot) auf den Ordner des Skripts.
+    $rel = $(if ($s.Groups[1].Value -eq "srcDir") { "src/" } else { $ordner }) + $s.Groups[2].Value.Replace('\', '/')
+    if (-not $inhalt.Contains($rel)) { throw "$($inhalt[$ziel]) laedt $rel, das fehlt im Paket" }
+  }
 }
 foreach ($ziel in $inhalt.Keys) {
   $quelle = Join-Path $root $inhalt[$ziel]

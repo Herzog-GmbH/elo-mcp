@@ -4,7 +4,7 @@
   "display_name": "ELO-MCP-Server",
   "version": "0.17.0",
   "description": "ELO ECM für die KI: suchen, Dokumenttext lesen, ablegen, Workflows steuern und bauen, mit den Rechten des eigenen ELO-Kontos.",
-  "long_description": "Ein MCP-Server für das **ELO ECM** der ELO Digital Office GmbH. Er läuft lokal neben dem installierten **ELO Client (ELO 25)** oder **ELO Java Client** und meldet sich mit eurem eigenen ELO-Konto an. ELO prüft jeden Zugriff selbst.\n\n**Vor dem ersten Start** die Zugangsdaten einmal selbst im Terminal hinterlegen (das Passwort wird per DPAPI für euer Windows-Konto verschlüsselt, es steht nie in den Einstellungen):\n\n`powershell -NoProfile -ExecutionPolicy Bypass -File Set-EloCredential.ps1`\n\n`Set-EloCredential.ps1` liegt im Release neben dem Paket und im Repo.\n\n**Voraussetzungen:** Windows 10/11 mit Windows PowerShell 5.1, ELO Client 25 oder ELO Java Client auf demselben Rechner, Indexserver mit Java-API (getestet mit 25.00). Die ELO-Bibliotheken sind nicht im Paket, sie kommen aus dem installierten Client.\n\n**Stufen:** Lesen ist immer an. Schreiben und Bauen schaltet ihr in den Einstellungen einzeln frei. Jede Änderung kommt zuerst als Vorschau und läuft nur mit einem Einmal-Token. Löschen heißt als gelöscht markieren (nie endgültig, wiederherstellbar) und gehört zu Stufe 3; ohne ausdrücklichen Schalter nur leere Ordner. Rechte ändert nur ein Werkzeug, und zwar an einem einzelnen Eintrag (Stufe 3).\n\n**Zwei Archive:** Mit „Archiv 2“ in den Einstellungen arbeitet die KI z. B. mit Produktiv und Test, jedes mit eigenen Stufen und Zugangsdaten. Jedes Werkzeug hat dann den Parameter `archiv`.\n\nKein Produkt der ELO Digital Office GmbH. ELO ist eine Marke der ELO Digital Office GmbH.",
+  "long_description": "Ein MCP-Server für das **ELO ECM** der ELO Digital Office GmbH. Er läuft lokal neben dem installierten **ELO Client (ELO 25)** oder **ELO Java Client** und meldet sich mit eurem eigenen ELO-Konto an. ELO prüft jeden Zugriff selbst.\n\n**Vor dem ersten Start** die Zugangsdaten einmal selbst im Terminal hinterlegen (das Passwort wird per DPAPI für euer Windows-Konto verschlüsselt, es steht nie in den Einstellungen):\n\n`powershell -NoProfile -ExecutionPolicy Bypass -File Set-EloCredential.ps1`\n\n`Set-EloCredential.ps1` liegt im Release neben dem Paket und im Repo.\n\n**Anmeldung über Entra ID:** Meldet sich euer ELO Client über ein Microsoft-Anmeldefenster an, in den Einstellungen „Anmeldung über Entra ID (ELOauth)“ einschalten. Eine Zugangsdatei braucht es dann nicht. Beim ersten Werkzeugaufruf öffnet sich der Browser. Wer das vorher erledigen will, führt einmal `Connect-EloAuth.ps1 -IxUrl <IX-URL>` aus dem Ordner der Erweiterung aus.\n\n**Voraussetzungen:** Windows 10/11 mit Windows PowerShell 5.1, ELO Client 25 oder ELO Java Client auf demselben Rechner, Indexserver mit Java-API (getestet mit 25.00). Die ELO-Bibliotheken sind nicht im Paket, sie kommen aus dem installierten Client.\n\n**Stufen:** Lesen ist immer an. Schreiben und Bauen schaltet ihr in den Einstellungen einzeln frei. Jede Änderung kommt zuerst als Vorschau und läuft nur mit einem Einmal-Token. Löschen heißt als gelöscht markieren (nie endgültig, wiederherstellbar) und gehört zu Stufe 3; ohne ausdrücklichen Schalter nur leere Ordner. Rechte ändert nur ein Werkzeug, und zwar an einem einzelnen Eintrag (Stufe 3).\n\n**Zwei Archive:** Mit „Archiv 2“ in den Einstellungen arbeitet die KI z. B. mit Produktiv und Test, jedes mit eigenen Stufen und Zugangsdaten. Jedes Werkzeug hat dann den Parameter `archiv`.\n\nKein Produkt der ELO Digital Office GmbH. ELO ist eine Marke der ELO Digital Office GmbH.",
   "author": {
     "name": "Herzog-GmbH",
     "url": "https://github.com/Herzog-GmbH"
@@ -31,6 +31,9 @@
         "ELO_MCPB_BAUEN": "${user_config.bauen}",
         "ELO_MCPB_CREDENTIAL_FILE": "${user_config.credential_file}",
         "ELO_MCPB_CLIENT_DIR": "${user_config.client_dir}",
+        "ELO_MCPB_ELOAUTH": "${user_config.eloauth}",
+        "ELO_MCPB_ELOAUTH_PROVIDER": "${user_config.eloauth_provider}",
+        "ELO_MCPB_ELOAUTH_CLIENT_ID": "${user_config.eloauth_client_id}",
         "ELO_MCPB_ARCHIV": "${user_config.archiv}",
         "ELO_MCPB_NAME": "${user_config.name}",
         "ELO_MCPB_IX_URL2": "${user_config.ix_url2}",
@@ -38,6 +41,7 @@
         "ELO_MCPB_SCHREIBEN2": "${user_config.schreiben2}",
         "ELO_MCPB_BAUEN2": "${user_config.bauen2}",
         "ELO_MCPB_CREDENTIAL_FILE2": "${user_config.credential_file2}",
+        "ELO_MCPB_ELOAUTH2": "${user_config.eloauth2}",
         "ELO_MCPB_ARCHIV2": "${user_config.archiv2}"
       }
     }
@@ -65,6 +69,24 @@
       "type": "file",
       "title": "Zugangsdatei (optional)",
       "description": "Mit Set-EloCredential.ps1 angelegte Datei, z. B. für ein zweites Konto. Leer lassen für %LOCALAPPDATA%\\elo-mcp\\elo-credential.xml.",
+      "required": false
+    },
+    "eloauth": {
+      "type": "boolean",
+      "title": "Anmeldung über Entra ID (ELOauth)",
+      "description": "Für Archive, bei denen sich der ELO Client über ein Microsoft-Anmeldefenster anmeldet. Statt einer Zugangsdatei öffnet sich beim ersten Werkzeugaufruf der Browser. Wer vorher einmal Connect-EloAuth.ps1 ausführt, muss beim ersten Aufruf nicht warten.",
+      "default": false
+    },
+    "eloauth_provider": {
+      "type": "string",
+      "title": "ELOauth: Identitätsanbieter (optional)",
+      "description": "Nur nötig, wenn im Plugin auth2 mehrere Anbieter eingerichtet sind. Kommt vom ELO-Administrator.",
+      "required": false
+    },
+    "eloauth_client_id": {
+      "type": "string",
+      "title": "ELOauth: Client-Kennung (optional)",
+      "description": "Eigene Client-Kennung beim Plugin auth2, gilt für beide Archive. Leer lassen für WCLB, die Kennung des ELO Java Client.",
       "required": false
     },
     "archiv": {
@@ -108,6 +130,12 @@
       "title": "Archiv 2: Zugangsdatei (optional)",
       "description": "Mit Set-EloCredential.ps1 angelegte Datei für das zweite Archiv. Leer lassen für dieselbe wie oben.",
       "required": false
+    },
+    "eloauth2": {
+      "type": "boolean",
+      "title": "Archiv 2: Anmeldung über Entra ID (ELOauth)",
+      "description": "ELOauth für das zweite Archiv.",
+      "default": false
     },
     "archiv2": {
       "type": "string",
