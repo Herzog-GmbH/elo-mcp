@@ -1,6 +1,8 @@
 # Änderungen
 
-## Unveröffentlicht
+## 0.18.0 – 2026-12-03
+
+Anmeldung über Entra ID und das Windows-Konto (Pull Request #3). Werkzeuge unverändert (64).
 
 - **Anmeldung über Entra ID (ELOauth):** `-EloAuth` bzw. `-EloAuth2` und `Connect-EloAuth.ps1`. Ablauf wie beim ELO Java Client: Browser, Rückruf auf `localhost`, Code gegen ELO-Sitzung tauschen (PKCE mit `state`). Die Sitzung wird DPAPI-verschlüsselt zwischengespeichert und beim Java-Start geprüft. Neu angemeldet wird nur, wenn der Server ablehnt (Token-Endpunkt HTTP 400/401, Indexserver `ELOIX:2001`); ist er nicht erreichbar, bricht der Aufruf mit einer Meldung ab und die Sitzung bleibt.
 - Die Werkzeugliste holt bei ELOauth ein Java ohne Anmeldung (wie bei zwei Archiven). Der Browser öffnet sich dadurch erst beim ersten Werkzeugaufruf, nicht schon beim Verbinden.

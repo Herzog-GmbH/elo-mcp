@@ -8,12 +8,12 @@
     "source": "github"
   },
   "websiteUrl": "https://github.com/Herzog-GmbH/elo-mcp",
-  "version": "0.17.0",
+  "version": "0.18.0",
   "packages": [
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/Herzog-GmbH/elo-mcp/releases/download/v0.17.0/elo-mcp-0.17.0.mcpb",
-      "fileSha256": "d7408ffe242037fa3cc75233f05fbf781af5ad73684cf3ae12f28fcf2be1ad13",
+      "identifier": "https://github.com/Herzog-GmbH/elo-mcp/releases/download/v0.18.0/elo-mcp-0.18.0.mcpb",
+      "fileSha256": "8edee413cdb166b9fac597c56bb1555f9a6e723564e387abd542d8a5dfec79c8",
       "transport": {
         "type": "stdio"
       }
