@@ -17,7 +17,7 @@
  */
 
 var IXC = Packages.de.elo.ix.client;
-var SERVER_NAME = "elo", SERVER_VERSION = "0.18.0";
+var SERVER_NAME = "elo", SERVER_VERSION = "0.19.0";
 var LIMIT = { suche: 50, liste: 300, aufgaben: 50, workflows: 20, aktiveKnoten: 5, textZeichen: 50000, dateiBytes: 20 * 1024 * 1024, blaettern: 5000, mapSpalten: 10, mapZeichen: 500, zaehlen: 5000, zaehlSeite: 200, zaehlPauseMs: 200, gruppen: 300 };
 
 /* ---------- stdio ---------- */
@@ -606,7 +606,7 @@ tool("elo_get_text",
              hinweis: trim(text) === "" ? "Kein Text gefunden - vermutlich Scan ohne Textebene." : "", text: teil };
   });
 
-tool("elo_user_rights", "Wirksame Funktionsrechte eines ELO-Benutzers mit Herkunft (direkt oder ueber welche Gruppe), dazu alle Gruppen. Ohne Angabe: eigenes Konto.",
+tool("elo_user_rights", "Wirksame Funktionsrechte eines ELO-Benutzers mit Herkunft (direkt oder ueber welche Gruppe), dazu alle Gruppen. Rechte nur ueber Gruppen sind markiert (nurUeberGruppe) und werden gewarnt. Ohne Angabe: eigenes Konto. Setzen: elo_user_rights_set.",
   { benutzer: { type: "string", description: "Name ('Nachname, Vorname'), Anmeldename oder ID" } },
   [], function (a) {
     var who = trim(a.benutzer) || S(ELO.connect().getLoginResult().getUser().getId()), u;
@@ -628,6 +628,12 @@ tool("elo_user_rights", "Wirksame Funktionsrechte eines ELO-Benutzers mit Herkun
     collect("FLAG_", "getFlags", u.getFlags(), notInherited("FLAGS_NOT_TO_INHERIT"));
     collect("FLAG2_", "getFlags2", u.getFlags2(), notInherited("FLAGS2_NOT_TO_INHERIT"));
     for (var i = 0; i < groups.length; i++) res.gruppen.push({ id: S(groups[i].info.getId()), name: S(groups[i].info.getName()), verschachtelt: groups[i].ueber });
+    /* Rechte nur ueber Gruppen: dem Admin-Ticket der IX-Skripte (z. B. Dienstkonto) reicht das nicht immer. */
+    var nurGruppe = [];
+    for (var r = 0; r < res.rechte.length; r++) if (res.rechte[r].herkunft.indexOf("direkt") < 0) { res.rechte[r].nurUeberGruppe = true; nurGruppe.push(res.rechte[r].recht); }
+    if (nurGruppe.length) res.warnung = nurGruppe.length + " Recht(e) nur ueber Gruppen (" + nurGruppe.slice(0, 12).join(", ") + (nurGruppe.length > 12 ? " ..." : "") + "). " +
+      "Fuer normale Anmeldungen reicht das. IX-Skripte mit Admin-Ticket (Dienstkonto) pruefen manche Rechte aber nur direkt am Konto (Befund: Stichwortlisten bearbeiten, ix.log 'Access denied'). " +
+      "Dann direkt setzen mit elo_user_rights_set; es wirkt nach dem Leeren des Benutzer-Zwischenspeichers.";
     return res;
   });
 

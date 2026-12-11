@@ -76,6 +76,15 @@ param(
   [string] $Archiv2,
   # Hausregel mancher Archive: Textfelder, deren Name auf DAT/DATUM endet, bekommen Datumsangaben als JJJJMMTT.
   [switch] $TextDatumJJJJMMTT,
+  # Eigene lesende registrierte Funktionen fuer elo_function_read (ohne Freigabe), JSON-Datei. Standard:
+  # %LOCALAPPDATA%\elo-mcp\lesende-funktionen.json, wenn es sie gibt. Format in README ("Lesende Funktionen").
+  [string] $LesendeFunktionen,
+  # IX-Log fuer elo_ix_log: "<ssh-host>:<log-name>", ssh-host = Alias aus ~/.ssh/config, log-name = Eintrag in der
+  # Konfiguration von elo-ixlog.sh auf dem Log-Server (README, Abschnitt IX-Log). Fuer Archiv 2: -IxLog2.
+  [string] $IxLog,
+  [string] $IxLog2,
+  # Eigener SSH-Schluessel fuer elo_ix_log (ssh -i, IdentitiesOnly), fuer beide Archive. Ohne Angabe gilt ~/.ssh/config.
+  [string] $IxLogKey,
   # Java nach so vielen Minuten ohne Werkzeugaufruf beenden. Nicht unter 5: so lange gilt ein
   # Vorschau-Token der schreibenden Werkzeuge, und es lebt nur in der JVM.
   [double] $LeerlaufMinuten = 10,
@@ -95,13 +104,13 @@ if (-not $IxUrl) { Log "Keine IX-URL. -IxUrl https://<server>:<port>/ix-<archiv>
 $archive = New-Object System.Collections.ArrayList
 [void] $archive.Add(@{ Name = $(if ($Name) { $Name.Trim() } else { "1" }); IxUrl = $IxUrl; CredentialFile = $CredentialFile
                        Schreiben = [bool] $Schreiben; Bauen = [bool] $Bauen; Text = $Archiv; Sso = [bool] $Sso; EloAuth = [bool] $EloAuth
-                       Provider = $EloAuthProvider; ClientId = $EloAuthClientId })
+                       Provider = $EloAuthProvider; ClientId = $EloAuthClientId; IxLog = $IxLog })
 if ($IxUrl2) {
   [void] $archive.Add(@{ Name = $(if ($Name2) { $Name2.Trim() } else { "2" }); IxUrl = $IxUrl2
                          CredentialFile = $(if ($CredentialFile2) { $CredentialFile2 } else { $CredentialFile })
                          Schreiben = [bool] $Schreiben2; Bauen = [bool] $Bauen2; Text = $Archiv2; Sso = [bool] $Sso2; EloAuth = [bool] $EloAuth2
-                         Provider = $EloAuthProvider2; ClientId = $(if ($EloAuthClientId2) { $EloAuthClientId2 } else { $EloAuthClientId }) })
-} elseif ($Name2 -or $Schreiben2 -or $Bauen2 -or $CredentialFile2 -or $Archiv2 -or $Sso2 -or $EloAuth2 -or $EloAuthProvider2 -or $EloAuthClientId2) {
+                         Provider = $EloAuthProvider2; ClientId = $(if ($EloAuthClientId2) { $EloAuthClientId2 } else { $EloAuthClientId }); IxLog = $IxLog2 })
+} elseif ($Name2 -or $Schreiben2 -or $Bauen2 -or $CredentialFile2 -or $Archiv2 -or $Sso2 -or $EloAuth2 -or $EloAuthProvider2 -or $EloAuthClientId2 -or $IxLog2) {
   Log "Angaben fuer das zweite Archiv ohne -IxUrl2."; exit 1
 }
 $mehrere = $archive.Count -gt 1
@@ -134,7 +143,7 @@ foreach ($a in $archive) {
 }
 
 $javaExe = Join-Path $clientDir "jre\bin\java.exe"
-$skripte = @("elo.js", "elo-mcp.js", "elo-mcp-schreiben.js", "elo-mcp-bauen.js", "elo-mcp-masken.js", "elo-mcp-benutzer.js", "elo-mcp-rechte.js", "elo-mcp-vorgaenge.js", "elo-mcp-notizen.js", "elo-mcp-ergaenzungen.js", "elo-mcp-ablage.js", "elo-mcp-wiedervorlagen.js", "elo-mcp-anzeigeprofile.js", "elo-mcp-start.js") | ForEach-Object { Join-Path $srcDir $_ }
+$skripte = @("elo.js", "elo-mcp.js", "elo-mcp-schreiben.js", "elo-mcp-bauen.js", "elo-mcp-masken.js", "elo-mcp-benutzer.js", "elo-mcp-rechte.js", "elo-mcp-vorgaenge.js", "elo-mcp-notizen.js", "elo-mcp-ergaenzungen.js", "elo-mcp-ablage.js", "elo-mcp-wiedervorlagen.js", "elo-mcp-anzeigeprofile.js", "elo-mcp-skripte.js", "elo-mcp-funktionsrechte.js", "elo-mcp-ixlog.js", "elo-mcp-start.js") | ForEach-Object { Join-Path $srcDir $_ }
 # G1 legt sonst sofort 1/64 des RAM als Heap fest (508 MB bei 32 GB). Der C2-Compiler lohnt sich
 # fuer eine JVM, die nur Minuten laeuft und meist auf den IX wartet, nicht.
 $argList = @("-XX:+UseSerialGC", "-Xms32m", "-XX:TieredStopAtLevel=1",
@@ -156,6 +165,11 @@ if ($mehrere) {
   $archivListe = "[" + ($teile -join ",") + "]"
 }
 
+if (-not $LesendeFunktionen) {
+  $std = Join-Path (Join-Path $env:LOCALAPPDATA "elo-mcp") "lesende-funktionen.json"
+  if (Test-Path $std) { $LesendeFunktionen = $std }
+} elseif (-not (Test-Path $LesendeFunktionen)) { Log "-LesendeFunktionen: Datei $LesendeFunktionen nicht gefunden."; exit 1 }
+
 # Alles, was Java ausser den Zugangsdaten bekommt. Geht auch in den Schluessel des Zwischenspeichers ein.
 foreach ($a in $archive) {
   $a.Umgebung = [ordered]@{
@@ -166,6 +180,9 @@ foreach ($a in $archive) {
     ELO_MCP_TEXTDATUM   = if ($TextDatumJJJJMMTT) { "JJJJMMTT" } else { $null }
     ELO_MCP_ARCHIV_NAME = if ($mehrere) { $a.Name } else { $null }
     ELO_MCP_ARCHIVE     = $archivListe
+    ELO_MCP_RF_LESEND   = if ($LesendeFunktionen) { $LesendeFunktionen } else { $null }
+    ELO_MCP_IXLOG       = if ($a.IxLog) { $a.IxLog.Trim() } else { $null }
+    ELO_MCP_IXLOG_KEY   = if ($a.IxLog -and $IxLogKey) { $IxLogKey } else { $null }
   }
 }
 # Werkzeugliste und Hinweise: bei einem Archiv von dessen Java, bei mehreren von einem eigenen Java ohne
@@ -179,6 +196,7 @@ if ($mehrere) {
     ELO_MCP_TEXTDATUM   = if ($TextDatumJJJJMMTT) { "JJJJMMTT" } else { $null }
     ELO_MCP_ARCHIV_NAME = $null
     ELO_MCP_ARCHIVE     = $archivListe
+    ELO_MCP_RF_LESEND   = if ($LesendeFunktionen) { $LesendeFunktionen } else { $null }
   }
 } else {
   $katalog = $archive[0].Umgebung
@@ -240,7 +258,8 @@ function Text-Umgebung($u) { ($u.GetEnumerator() | ForEach-Object { "$($_.Key)=$
 $cacheDir = Join-Path $env:LOCALAPPDATA "elo-mcp"
 $puffer = New-Object System.IO.MemoryStream
 # Auch dieses Skript selbst: Es bestimmt mit, wie die Werkzeugliste entsteht (Katalog bei mehreren Archiven).
-foreach ($s in @($skripte) + $MyInvocation.MyCommand.Path) { $b = [System.IO.File]::ReadAllBytes($s); $puffer.Write($b, 0, $b.Length) }
+# Die Liste lesender Funktionen steht in der Werkzeugbeschreibung von elo_function_read.
+foreach ($s in @($skripte) + $MyInvocation.MyCommand.Path + @($LesendeFunktionen | Where-Object { $_ })) { $b = [System.IO.File]::ReadAllBytes($s); $puffer.Write($b, 0, $b.Length) }
 $b = $utf8.GetBytes("|$javaExe|$(Text-Umgebung $katalog)|$(($archive | ForEach-Object { Text-Umgebung $_.Umgebung }) -join '||')|$($argList -join ' ')")
 $puffer.Write($b, 0, $b.Length)
 $hash = [System.Security.Cryptography.SHA256]::Create().ComputeHash($puffer.ToArray())
@@ -394,6 +413,42 @@ function Ziel($msg) {
   return $archivNach["$($arg['archiv'])".Trim()]
 }
 
+# elo_script_compare mit gegenArchiv: Der Vorschalt holt die aktuelle Version im anderen Archiv als Datei
+# (elo_script_compare mit speichern dort) und gibt sie dem Ziel-Archiv als Vergleichsquelle. Liefert $null (nichts zu tun),
+# "FEHLER:<Text>" oder @{ zeile = <neue Anfrage>; datei = <Zwischendatei> }.
+function Vergleich-Vorbereiten($msg, $ziel) {
+  $par = $msg["params"]
+  if ($par -isnot [System.Collections.IDictionary] -or [string] $par["name"] -ne "elo_script_compare") { return $null }
+  $arg = $par["arguments"]
+  if ($arg -isnot [System.Collections.IDictionary] -or -not $arg.ContainsKey("gegenArchiv") -or -not "$($arg['gegenArchiv'])".Trim()) { return $null }
+  if (-not $mehrere) { return "FEHLER:gegenArchiv geht nur mit zwei Archiven (-IxUrl2)." }
+  $anderes = $archivNach["$($arg['gegenArchiv'])".Trim()]
+  if (-not $anderes) { return "FEHLER:Unbekanntes Archiv '$($arg['gegenArchiv'])'. Moeglich: " + (($archive | ForEach-Object { "'" + $_.Name + "'" }) -join ", ") + "." }
+  if ($anderes.Name -eq $ziel.Name) { return "FEHLER:gegenArchiv ist dasselbe Archiv wie archiv ('$($ziel.Name)')." }
+  foreach ($k in "quellen", "quellenListe") { if ($arg.ContainsKey($k)) { return "FEHLER:gegenArchiv und $k zusammen geht nicht." } }
+  $obj = if ($arg.ContainsKey("gegenObjekt") -and "$($arg['gegenObjekt'])".Trim()) { "$($arg['gegenObjekt'])".Trim() } else { "$($arg['objekt'])" }
+  # [string]: Join-Path liefert ein PSObject, das JavaScriptSerializer nicht serialisieren kann (Zirkelverweis)
+  $datei = [string] (Join-Path ([System.IO.Path]::GetTempPath()) ("elo-mcp-vergleich-" + [Guid]::NewGuid().ToString("N") + ".bin"))
+  $l2 = Java-Bereit $anderes
+  $frage = @{ jsonrpc = "2.0"; id = "vorschalt-vergleich"; method = "tools/call"
+              params = @{ name = "elo_script_compare"; arguments = @{ objekt = $obj; speichern = $datei; ueberschreiben = $true } } }
+  $antwort = An-Java $l2 ($JSON.Serialize($frage))
+  $l2.zuletzt = [DateTime]::UtcNow
+  if ($null -eq $antwort) { Stop-Java $anderes.Name "keine Antwort"; return "FEHLER:Archiv '$($anderes.Name)' hat nicht geantwortet." }
+  $r = $JSON.DeserializeObject($antwort)
+  $res = $r["result"]
+  $text = [string] $res["content"][0]["text"]
+  if ($res["isError"]) { Remove-Item -LiteralPath $datei -ErrorAction SilentlyContinue; return "FEHLER:Im Archiv '$($anderes.Name)': $text" }
+  $info = $JSON.DeserializeObject($text)
+  $neu = @{}
+  foreach ($k in $arg.Keys) { if ($k -ne "gegenArchiv" -and $k -ne "gegenObjekt") { $neu[$k] = $arg[$k] } }
+  $neu["quellen"] = @($datei)
+  $neu["trenner"] = ""
+  $neu["vergleichName"] = "Archiv '$($anderes.Name)': $($info['objekt']), Version $($info['archivStand']['versionId']) vom $($info['archivStand']['angelegt'])"
+  $par["arguments"] = $neu
+  return @{ zeile = $JSON.Serialize($msg); datei = $datei }
+}
+
 function Behandle([string] $zeile) {
   if (-not $zeile.Trim()) { return }
   $msg = $null
@@ -421,9 +476,16 @@ function Behandle([string] $zeile) {
           Werkzeugfehler $id ("Unbekanntes Archiv. Moeglich: " + (($archive | ForEach-Object { "'" + $_.Name + "'" }) -join ", ") + ".")
           return
         }
+        $tmpStand = $null
+        try {
+          $vg = Vergleich-Vorbereiten $msg $a
+          if ($vg -is [string] -and $vg.StartsWith("FEHLER:")) { Werkzeugfehler $id $vg.Substring(7); return }
+          if ($vg) { $zeile = $vg.zeile; $tmpStand = $vg.datei }
+        } catch { Werkzeugfehler $id "gegenArchiv: $($_.Exception.Message)"; return }
         try { $l = Java-Bereit $a }
-        catch { Log "Java-Start fehlgeschlagen$(Zusatz $a.Name): $($_.Exception.Message)"; Werkzeugfehler $id "ELO-MCP konnte Java nicht starten: $($_.Exception.Message)"; return }
+        catch { Log "Java-Start fehlgeschlagen$(Zusatz $a.Name): $($_.Exception.Message)"; Werkzeugfehler $id "ELO-MCP konnte Java nicht starten: $($_.Exception.Message)"; if ($tmpStand) { Remove-Item -LiteralPath $tmpStand -ErrorAction SilentlyContinue }; return }
         $antwort = An-Java $l $zeile
+        if ($tmpStand) { Remove-Item -LiteralPath $tmpStand -ErrorAction SilentlyContinue }
         $l.zuletzt = [DateTime]::UtcNow
         if ($null -eq $antwort) {
           Stop-Java $a.Name "keine Antwort"

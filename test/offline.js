@@ -1,7 +1,7 @@
 /*
  * offline.js - Pruefungen ohne ELO-Verbindung: Protokoll, Stufen, Vorschau und Token,
  * Datumspruefung, Bauplan-, Skript- und Maskenpruefungen. Wird von test\offline.ps1 nach den Quellen geladen
- * (elo.js, elo-mcp.js, elo-mcp-schreiben.js, elo-mcp-bauen.js, elo-mcp-masken.js, elo-mcp-benutzer.js, elo-mcp-rechte.js, elo-mcp-vorgaenge.js, elo-mcp-notizen.js, elo-mcp-ergaenzungen.js, elo-mcp-ablage.js, elo-mcp-wiedervorlagen.js, elo-mcp-anzeigeprofile.js - ohne elo-mcp-start.js).
+ * (elo.js, elo-mcp.js, elo-mcp-schreiben.js, elo-mcp-bauen.js, elo-mcp-masken.js, elo-mcp-benutzer.js, elo-mcp-rechte.js, elo-mcp-vorgaenge.js, elo-mcp-notizen.js, elo-mcp-ergaenzungen.js, elo-mcp-ablage.js, elo-mcp-wiedervorlagen.js, elo-mcp-anzeigeprofile.js, elo-mcp-skripte.js, elo-mcp-funktionsrechte.js, elo-mcp-ixlog.js - ohne elo-mcp-start.js).
  */
 
 var OUT = REAL_OUT, fehlerZahl = 0, okZahl = 0;
@@ -20,7 +20,7 @@ pruefe("initialize: Hinweise nennen die Stufen", init.result.instructions.indexO
 
 var liste = handle({ jsonrpc: "2.0", id: 2, method: "tools/list" }).result.tools, namen = {};
 for (var i = 0; i < liste.length; i++) namen[liste[i].name] = true;
-var erwartet = 28 + (SCHREIBEN_ERLAUBT ? 16 : 0) + (BAUEN_ERLAUBT ? 20 : 0);
+var erwartet = 30 + (SCHREIBEN_ERLAUBT ? 16 : 0) + (BAUEN_ERLAUBT ? 22 : 0);
 pruefe("tools/list: " + erwartet + " Werkzeuge bei Stufen " + stufenText(), liste.length === erwartet, liste.length);
 pruefe("tools/list: Schreibwerkzeug nur mit -Schreiben", !!namen.elo_set_fields === SCHREIBEN_ERLAUBT);
 pruefe("tools/list: Bauwerkzeug nur mit -Bauen", !!namen.elo_workflow_build === BAUEN_ERLAUBT);
@@ -1837,6 +1837,112 @@ try {
 } finally {
   ELO.ix = apIxEcht; ELO.connect = apConnEcht; jsonSichern = apSichernEcht; protokoll = apProtokollEcht;
 }
+
+/* ---------- 0.19.0: Skriptvergleich, eigene lesende Funktionen, Masken, Stichworte, Rechte ---------- */
+
+var zv = zeilenVergleich("a\nb\nc\nd\ne\nf\n", "a\nb\nX\nd\ne\nf\nneu\n", 1, 50);
+pruefe("Skriptvergleich: 1 entfernt, 2 eingefuegt, 2 Bloecke", zv.entfernt === 1 && zv.eingefuegt === 2 && zv.bloecke === 2, JSON.stringify(zv));
+pruefe("Skriptvergleich: erste Abweichung Zeile 3", zv.ersteAbweichung === 3, JSON.stringify(zv));
+pruefe("Skriptvergleich: Unified-Kopf", /^@@ -2,3 \+2,3 @@\n b\n-c\n\+X\n d\n@@ -6,/.test(zv.diff), JSON.stringify(zv.diff));
+var zg = zeilenVergleich("x\r\ny\r\n", "x\ny\n", 2, 50);
+pruefe("Skriptvergleich: nur Zeilenende verschieden", zg.entfernt === 0 && zg.eingefuegt === 0 && !!zg.zeilenende, JSON.stringify(zg));
+var gross = [], gross2 = [];
+for (var gi = 0; gi < 400; gi++) { gross.push("z" + gi); gross2.push(gi % 2 ? "y" + gi : "z" + gi); }
+var zk = zeilenVergleich(gross.join("\n"), gross2.join("\n"), 0, 20);
+pruefe("Skriptvergleich: Ausgabe begrenzt", !!zk.gekuerzt && zk.diff.split("\n").length <= 20, zk.diff.split("\n").length + " " + zk.gekuerzt);
+pruefe("MD5 wie ueblich (Grossbuchstaben)", md5Hex(new java.lang.String("abc").getBytes("UTF-8")) === "900150983CD24FB0D6963F7D28E17F72");
+
+var tmpDir = java.nio.file.Files.createTempDirectory("elo-mcp-offline");
+function tmpDatei(name, text) { var f = tmpDir.resolve(name); java.nio.file.Files.write(f, new java.lang.String(text).getBytes("UTF-8")); return S(f.toString()); }
+try {
+  tmpDatei("a.js", "var a = 1;");
+  tmpDatei("b.js", "var b = 2;");
+  var liste = tmpDatei("einspielen.js", "var QUELLEN = [\n  \"a.js\", // erst a\n  'b.js'\n];\n");
+  var ql = quellenAusListe(liste);
+  pruefe("Quellenliste: QUELLEN = [...] gelesen, Reihenfolge bleibt", ql.length === 2 && /a\.js$/.test(ql[0]) && /b\.js$/.test(ql[1]), JSON.stringify(ql));
+  var qr = quellenLesen({ quellenListe: liste });
+  pruefe("Quellen: verbunden mit Zeilenumbruch, MD5 passt", qr.text === "var a = 1;\nvar b = 2;\n" && qr.md5 === md5Hex(new java.lang.String("var a = 1;\nvar b = 2;\n").getBytes("UTF-8")), JSON.stringify(qr.text));
+  var qo = quellenLesen({ quellen: [S(tmpDir.resolve("a.js").toString())], trenner: "" });
+  pruefe("Quellen: Trenner leer = Datei 1:1", qo.text === "var a = 1;", JSON.stringify(qo.text));
+  m = fange(function () { quellenLesen({ quellen: [S(tmpDir.resolve("fehlt.js").toString())] }); });
+  pruefe("Quellen: fehlende Datei abgelehnt", m !== "", m);
+} finally {
+  var fl = tmpDir.toFile().listFiles();
+  for (var fi = 0; fl && fi < fl.length; fi++) fl[fi]["delete"]();
+  tmpDir.toFile()["delete"]();
+}
+
+var b64 = S(java.util.Base64.getEncoder().encodeToString(new java.lang.String("{\"ok\":true,\"t\":\"\u00e4\"}").getBytes("UTF-8")));
+pruefe("Base64: JSON-Antwort entpackt", rfBase64(b64, "auto") === "{\"ok\":true,\"t\":\"\u00e4\"}");
+pruefe("Base64: normaler Text bleibt", rfBase64("Hallo Welt", "auto") === null && rfBase64("abcdabcd", "auto") === null);
+pruefe("Base64: art text entpackt nie", rfBase64(b64, "text") === null);
+var ra = rfAntwort("RF_x", { text: b64 }, [], "auto");
+pruefe("Base64: rfAntwort liefert Objekt und Hinweis", ra.ergebnis && ra.ergebnis.ok === true && /entpackt/.test(ra.base64), JSON.stringify(ra));
+var ee = rfEigenerEintrag({ name: "RF_meine_Pruefung", text: "Pruefung", fest: { schreiben: "nein" }, archive: ["Test"], antwort: "base64" }, 0);
+var eeWarn = [], eeP = ee.pruefen({ schreiben: "ja", id: 5 }, eeWarn);
+pruefe("Eigene RF: feste Parameter erzwungen und gemeldet", eeP.schreiben === "nein" && eeP.id === 5 && eeWarn.length === 1, JSON.stringify(eeP) + JSON.stringify(eeWarn));
+pruefe("Eigene RF: Archiv klein, Antwortart bleibt", ee.archive[0] === "test" && ee.antwort === "base64" && ee.eigen === true);
+pruefe("Eigene RF: ungueltiger Name ignoriert", rfEigenerEintrag({ name: "kein_rf" }, 0) === null);
+var eingebaut = rfLesendNamen().filter(function (n) { return !RF_LESEND[n].eigen; })[0];
+pruefe("Eigene RF: eingebaute nicht ueberschreibbar", !eingebaut || rfEigenerEintrag({ name: eingebaut }, 0) === null);
+
+var lpK = layoutPruefen(NAMEN, kaputt, {}, true, { klammern: true });
+pruefe("Layout: klammernErlaubt macht Klammern zum Hinweis", !enthaelt(lpK.fehler, "Klammern") && enthaelt(lpK.hinweise, "Klammern"), JSON.stringify(lpK));
+var lpB = layoutPruefen(NAMEN, kaputt, {}, true, { namenNeu: {} });
+pruefe("Layout: bestehender Name mit Klammern blockiert nicht", !enthaelt(lpB.fehler, "Klammern"), JSON.stringify(lpB));
+var rk = felderAnwenden({ felder: [{ key: "KZ", name: "Kartenziffern (letzte 4)" }], klammernErlaubt: true })(testMaske(), []);
+pruefe("Feld neu: Klammern mit klammernErlaubt", keyFolge(rk.lines) === "NAME,BETRAG,FRIST,KZ" && rk.opt.klammern === true && rk.opt.namenNeu.KZ === true, keyFolge(rk.lines));
+pruefe("Feld neu: Klammern mit klammernErlaubt besteht Layout", !enthaelt(layoutPruefen(rk.namen, rk.lines, rk.beruehrt, false, rk.opt).fehler, "Klammern"));
+var rb = felderAnwenden({ felder: [{ key: "NEU2", name: "Ohne", nach: "NAME" }] })(testMaske([zl(1, "NAME", "Name (alt)", 0, 4), zl(2, "BETRAG", "Betrag", 0, 5)]), []);
+pruefe("Feld neu: alter Klammername stoert andere Aenderung nicht", !enthaelt(layoutPruefen(rb.namen, rb.lines, rb.beruehrt, true, rb.opt).fehler, "Klammern"));
+
+pruefe("Maske anlegen: Maskentext 1:1 wie Vorbild", aufbauPlan(testMaske(), {}).text === "Basis|Termine|||");
+pruefe("Maske anlegen: reiter auf Laenge des Vorbilds aufgefuellt", aufbauPlan(testMaske(), { reiter: ["Basis"] }).text === "Basis||||");
+pruefe("Maske anlegen: maskentext ausdruecklich", aufbauPlan(testMaske(), { maskentext: "Basis||||" }).text === "Basis||||");
+m = fange(function () { aufbauPlan(testMaske(), { maskentext: "A", reiter: ["A"] }); });
+pruefe("Maske anlegen: maskentext und reiter zusammen abgelehnt", /zusammen/.test(m), m);
+
+pruefe("Stichworte: Absatzzeichen echt angezeigt", kwIdLesbar("L\u00b6.AA") === "L\u00b6.AA" && kwIdLesbar("L\u0001") === "L<U+0001>");
+pruefe("Stichworte: Text statt Zeichen erkannt", kwIdText("L\\u00b6.AA") && !kwIdText("L\u00b6.AA"));
+function kwk(id) { var o = new IXC.Keyword(); o.setId(id); o.setText(id); return o; }
+pruefe("Stichworte: Praefix aus vorhandenen IDs", kwPraefix([kwk("X\u00b6.AA"), kwk("X\u00b6.AB")], "Y.") === "X\u00b6.");
+pruefe("Stichworte: uneinheitlich -> Standard", kwPraefix([kwk("X\u00b6.AA"), kwk("Z.AB")], "Y.") === "Y." && kwPraefix([], "Y.") === "Y.");
+
+var kat = rechteKatalog(), rEd = rechtFinden(kat, "EDITSWL");
+pruefe("Rechte: EDITSWL gefunden", /EDITSWL$/.test(rEd.name) && rEd.wert > 0, JSON.stringify(rEd));
+pruefe("Rechte: Schreibweise egal", rechtFinden(kat, "flag edit swl".replace(/ /g, "_").replace("flag_edit_swl", "editswl")).name === rEd.name);
+m = fange(function () { rechtFinden(kat, "GIBTSNICHT"); });
+pruefe("Rechte: unbekanntes Recht abgelehnt", /Unbekanntes Recht/.test(m), m);
+var ca = cacheArten();
+pruefe("Zwischenspeicher: USERS und KEYWORD_LISTS bekannt, ALL nicht", ca.USERS === 64 && ca.KEYWORD_LISTS === 262144 && ca.ALL === undefined, JSON.stringify(ca));
+
+/* ---------- elo_ix_log (ohne SSH) ---------- */
+
+m = fange(function () { ixLogKonfig(); });
+pruefe("IX-Log: ohne -IxLog klare Meldung", /nicht eingerichtet/.test(m), m);
+var ixKonfigEcht = IXLOG_KONFIG;
+IXLOG_KONFIG = "log-host:test";
+pruefe("IX-Log: Einstellung zerlegt", ixLogKonfig().host === "log-host" && ixLogKonfig().log === "test");
+IXLOG_KONFIG = "host mit leer:test";
+m = fange(function () { ixLogKonfig(); });
+pruefe("IX-Log: ungueltige Einstellung abgelehnt", /ungueltig/.test(m), m);
+IXLOG_KONFIG = ixKonfigEcht;
+var ixA = ixLogAnfrage({ text: ["Fehler: \u00e4"], skript: "RF_x", von: "9:05", bis: "09:30", nurFehler: true, max: 900 }, "test");
+pruefe("IX-Log: Anfrage mit Base64, Zeit, Grenze", ixA.zeilen.join("|") === "log=test|text=" + S(java.util.Base64.getEncoder().encodeToString(new java.lang.String("Fehler: \u00e4").getBytes("UTF-8"))) + "|text=UkZfeA==|von=09:05|bis=09:30|fehler=1|max=500", ixA.zeilen.join("|"));
+m = fange(function () { ixLogAnfrage({}, "test"); });
+pruefe("IX-Log: ohne Filter abgelehnt", /von und bis/.test(m), m);
+m = fange(function () { ixLogAnfrage({ text: ["a\nlog=prod"] }, "test"); });
+pruefe("IX-Log: Zeilenumbruch im Suchtext abgelehnt", /Zeilenumbruch/.test(m), m);
+m = fange(function () { ixLogAnfrage({ text: ["a"], tag: "2026-1-1" }, "test"); });
+pruefe("IX-Log: falscher Tag abgelehnt", /JJJJ-MM-TT/.test(m), m);
+m = fange(function () { ixLogAnfrage({ text: ["a", "b", "c", "d", "e"], skript: "f" }, "test"); });
+pruefe("IX-Log: hoechstens 5 Suchtexte", /Hoechstens 5/.test(m), m);
+pruefe("IX-Log: gestern wird zum Datum", /^tag=\d{4}-\d{2}-\d{2}$/.test(ixLogAnfrage({ text: ["a"], tag: "gestern" }, "test").zeilen[2]));
+var ixR = ixLogAntwort("#DATEI ix.log\n#GROESSE 10485760\n10:00:00.000 a ticket=ABC123, x\n10:00:01.000 b\n#TREFFER 7\n");
+pruefe("IX-Log: Antwort zerlegt", ixR.datei === "ix.log" && ixR.groesseMB === 10 && ixR.treffer === 7 && ixR.zeilen.length === 2, JSON.stringify(ixR));
+pruefe("IX-Log: Ticket maskiert", ixR.zeilen[0] === "10:00:00.000 a ticket=***, x", ixR.zeilen[0]);
+pruefe("IX-Log: Fehler des Servers erkannt", ixLogAntwort("#FEHLER log fehlt\n").fehler === "log fehlt");
+pruefe("IX-Log: Kennwort und Authorization maskiert", ixLogMaske("pwd=geheim Authorization: Bearer xyz") === "pwd=*** Authorization: ***", ixLogMaske("pwd=geheim Authorization: Bearer xyz"));
 
 OUT.println("");
 OUT.println(okZahl + " ok, " + fehlerZahl + " Fehler");

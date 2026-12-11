@@ -1,5 +1,25 @@
 # Änderungen
 
+## 0.19.0 – 2026-12-11
+
+Drei Fehler behoben, vier neue Werkzeuge (jetzt 68), drei erweitert. Anlass: Kreditkartenabrechnung und IBAN-Regel in einem Testarchiv, wo Stichwortlisten, Masken und IX-Skripte über Hilfsskripte liefen.
+
+- **Fehler behoben:**
+  - Stichwortlisten: Das `¶` in IDs stand in Ausgaben und Sicherungen als Text `\u00b6`. Wer das abschrieb, hielt es für Text in der ID. Jetzt erscheint das echte Zeichen; `elo_keywords` mit `roh` nennt den Trenner (`idTrenner`) und warnt, wenn eine ID wirklich den Text enthält. `elo_keywords_set` vergibt neue IDs wie die vorhandenen der Ebene und zeigt sie in der Vorschau (`neueIds`).
+  - `elo_mask_fields`/`elo_mask_tabs`: Ein Feld mit Klammern im Anzeigenamen sperrte jede Änderung an der Maske. Vorhandene Namen mit Klammern sind jetzt nur noch ein Hinweis; neue Namen mit Klammern gehen mit `klammernErlaubt` (Masken, die BLP nicht über `[NDF.<Name>]` anspricht).
+  - `elo_mask_create`: Der Maskentext (Reiternamen) kommt 1:1 vom Vorbild, mit `reiter` auf die Länge des Vorbilds aufgefüllt, oder ausdrücklich aus `maskentext`. Die Vorschau zeigt Vorbild und neu. Schneidet der Indexserver leere Reiter beim Anlegen ab (`Basis||||` → `Basis`), zieht das Werkzeug den Text gleich nach.
+- **Neue Werkzeuge:**
+  - `elo_script_compare` (Stufe 1, `src/elo-mcp-skripte.js`): Archiv-Stand eines Skripts mit Version und MD5 gegen lokale Quellen (`quellen` in fester Reihenfolge oder `quellenListe` = Einspielskript mit `QUELLEN = [...]`, verkettet mit `\n` wie dort) oder mit `gegenArchiv` gegen das andere Archiv (der Vorschalt holt den Stand dort). Zeilenvergleich wie `diff -u` (Myers, Kontext, Grenzen). `speichern` legt den Archiv-Stand als Datei ab, die Grundlage für einen Einzelpatch.
+  - `elo_user_rights_set` (Stufe 3, `src/elo-mcp-funktionsrechte.js`): Funktionsrechte direkt am Konto setzen oder entfernen (z. B. `EDITSWL`), Hinweis, wenn das Recht schon über eine Gruppe kommt; starke Rechte (Hauptadministrator, Benutzer verwalten, Löschen …) lehnt es ab. Sperre, Sicherung vorher, zurücklesen, danach `invalidateCache(USERS)`.
+  - `elo_invalidate_cache` (Stufe 3): Zwischenspeicher des Indexservers gezielt leeren (Arten aus `InvalidateCacheC`, ohne `ALL`).
+  - `elo_ix_log` (Stufe 1, `src/elo-mcp-ixlog.js`): Log des Indexservers lesen über SSH (OpenSSH von Windows, `BatchMode`). Auf dem Log-Server läuft für den Schlüssel nur `tools/ixlog/elo-ixlog.sh` als Zwangsbefehl: Anfrage über stdin (Suchtexte Base64, streng geprüft), `grep -F`, Tag, Uhrzeit, nur Fehler, letzte 100 bis 500 Treffer, Tickets und Kennwörter maskiert, 45 s. Eingerichtet je Archiv mit `-IxLog <host>:<log>` / `-IxLog2`, eigener Schlüssel mit `-IxLogKey` (auch in den Einstellungen des MCPB-Pakets); Host, Pfade und Schlüssel stehen nur in der Konfiguration.
+- **Erweitert:**
+  - `elo_script_update`: Inhalt auch aus `quellen`/`quellenListe` (Bytes 1:1 hochgeladen), Vorschau mit MD5 bisher/neu und Zeilenvergleich statt Zeilenzahl, `erwartetMd5` lehnt einen inzwischen anderen Archiv-Stand ab. Ergebnis: neue Versions-ID und zurückgelesene MD5.
+  - `elo_function_read`: eigene lesende registrierte Funktionen aus `lesende-funktionen.json` (Schalter `-LesendeFunktionen`, Standard `%LOCALAPPDATA%\elo-mcp\lesende-funktionen.json`) mit festen Parametern und Archivliste; Base64-Antworten werden entpackt (auch bei `elo_function_call`).
+  - `elo_user_rights`: markiert Rechte, die nur über Gruppen kommen (`nurUeberGruppe`), und warnt dazu.
+- In [docs/FALLEN.md](docs/FALLEN.md): `¶` sieht escaped wie Text aus, Maskentext beim Anlegen gekürzt, Rechte über Gruppen und Admin-Ticket, Benutzer-Zwischenspeicher nach `checkinUsers`, Einzelpatch, wenn Produktiv bewusst hinter dem Test liegt, Reihenfolge der Quellen bei verketteten Skripten.
+- Offline-Test um Zeilenvergleich, Quellenlisten, MD5, Base64, eigene Funktionen, Klammern, Maskentext, Stichwort-IDs, Rechtekatalog, Zwischenspeicher-Arten und IX-Log (Anfrage, Antwort, Maskierung) erweitert (373/586/592 Prüfungen). `elo-ixlog.sh` und der Weg Java → ssh → Skript lokal mit einem Test-Log geprüft, danach live: Der Schlüssel mit Zwangsbefehl führt keinen anderen Befehl aus; `elo_ix_log` mit Skriptname, nur Fehlern und früherem Tag im Testarchiv und lesend im zweiten Archiv (Log-Dateien 100 bis 390 MB, Antwort in wenigen Sekunden), Tickets maskiert. Live in einem Testarchiv: Stichwortliste roh und Vorschau mit neuer ID, Masken-Vorschauen mit und ohne `klammernErlaubt`, Maskentext in der Vorschau, Skriptvergleich gegen ein Einspielskript (9 Quellen, gleich) und gegen das zweite Archiv (nur lesend, gleich), `elo_script_update` mit falscher und richtiger `erwartetMd5`, Diff, neuer Version und MD5, eigene lesende Funktion mit festem Parameter und Base64 (beide Archive, im zweiten nur lesend), Recht `EDITSWL` an einem Testkonto gesetzt und wieder entfernt, Zwischenspeicher `USERS` geleert.
+
 ## 0.18.0 – 2026-12-03
 
 Anmeldung über Entra ID und das Windows-Konto (Pull Request #3). Werkzeuge unverändert (64).

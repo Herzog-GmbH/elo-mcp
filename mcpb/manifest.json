@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "elo-mcp",
   "display_name": "ELO-MCP-Server",
-  "version": "0.18.0",
+  "version": "0.19.0",
   "description": "ELO ECM für die KI: suchen, Dokumenttext lesen, ablegen, Workflows steuern und bauen, mit den Rechten des eigenen ELO-Kontos.",
   "long_description": "Ein MCP-Server für das **ELO ECM** der ELO Digital Office GmbH. Er läuft lokal neben dem installierten **ELO Client (ELO 25)** oder **ELO Java Client** und meldet sich mit eurem eigenen ELO-Konto an. ELO prüft jeden Zugriff selbst.\n\n**Vor dem ersten Start** die Zugangsdaten einmal selbst im Terminal hinterlegen (das Passwort wird per DPAPI für euer Windows-Konto verschlüsselt, es steht nie in den Einstellungen):\n\n`powershell -NoProfile -ExecutionPolicy Bypass -File Set-EloCredential.ps1`\n\n`Set-EloCredential.ps1` liegt im Release neben dem Paket und im Repo.\n\n**Anmeldung über Entra ID:** Meldet sich euer ELO Client über ein Microsoft-Anmeldefenster an, in den Einstellungen „Anmeldung über Entra ID (ELOauth)“ einschalten. Eine Zugangsdatei braucht es dann nicht. Beim ersten Werkzeugaufruf öffnet sich der Browser. Wer das vorher erledigen will, führt einmal `Connect-EloAuth.ps1 -IxUrl <IX-URL>` aus dem Ordner der Erweiterung aus.\n\n**Voraussetzungen:** Windows 10/11 mit Windows PowerShell 5.1, ELO Client 25 oder ELO Java Client auf demselben Rechner, Indexserver mit Java-API (getestet mit 25.00). Die ELO-Bibliotheken sind nicht im Paket, sie kommen aus dem installierten Client.\n\n**Stufen:** Lesen ist immer an. Schreiben und Bauen schaltet ihr in den Einstellungen einzeln frei. Jede Änderung kommt zuerst als Vorschau und läuft nur mit einem Einmal-Token. Löschen heißt als gelöscht markieren (nie endgültig, wiederherstellbar) und gehört zu Stufe 3; ohne ausdrücklichen Schalter nur leere Ordner. Rechte ändert nur ein Werkzeug, und zwar an einem einzelnen Eintrag (Stufe 3).\n\n**Zwei Archive:** Mit „Archiv 2“ in den Einstellungen arbeitet die KI z. B. mit Produktiv und Test, jedes mit eigenen Stufen und Zugangsdaten. Jedes Werkzeug hat dann den Parameter `archiv`.\n\nKein Produkt der ELO Digital Office GmbH. ELO ist eine Marke der ELO Digital Office GmbH.",
   "author": {
@@ -42,7 +42,10 @@
         "ELO_MCPB_BAUEN2": "${user_config.bauen2}",
         "ELO_MCPB_CREDENTIAL_FILE2": "${user_config.credential_file2}",
         "ELO_MCPB_ELOAUTH2": "${user_config.eloauth2}",
-        "ELO_MCPB_ARCHIV2": "${user_config.archiv2}"
+        "ELO_MCPB_ARCHIV2": "${user_config.archiv2}",
+        "ELO_MCPB_IX_LOG": "${user_config.ix_log}",
+        "ELO_MCPB_IX_LOG2": "${user_config.ix_log2}",
+        "ELO_MCPB_IX_LOG_KEY": "${user_config.ix_log_key}"
       }
     }
   },
@@ -143,6 +146,24 @@
       "description": "Name des zweiten Archivs in den Hinweisen an die KI, z. B. \"der Muster GmbH (Test)\".",
       "required": false
     },
+    "ix_log": {
+      "type": "string",
+      "title": "IX-Log (optional)",
+      "description": "Für elo_ix_log: <ssh-host>:<log-name>, z. B. elo-log:test. ssh-host ist ein Alias aus ~/.ssh/config, auf dem Log-Server läuft für den Schlüssel nur elo-ixlog.sh (README, Abschnitt IX-Log).",
+      "required": false
+    },
+    "ix_log_key": {
+      "type": "file",
+      "title": "IX-Log: SSH-Schlüssel (optional)",
+      "description": "Eigener Schlüssel nur für elo_ix_log; ohne Angabe gilt ~/.ssh/config.",
+      "required": false
+    },
+    "ix_log2": {
+      "type": "string",
+      "title": "Archiv 2: IX-Log (optional)",
+      "description": "Wie IX-Log, für das zweite Archiv, z. B. elo-log:prod.",
+      "required": false
+    },
     "client_dir": {
       "type": "directory",
       "title": "Ordner des ELO Client (optional)",
@@ -196,7 +217,7 @@
     { "name": "elo_reminder_create", "description": "Wiedervorlage zu einem Objekt anlegen (Stufe 2)" },
     { "name": "elo_reminder_delete", "description": "Wiedervorlagen löschen, per ID oder zu einem Objekt, Sicherung vorher (Stufe 2)" },
     { "name": "elo_workflow_build", "description": "Workflow-Vorlage aus Bauplan anlegen oder ersetzen (Stufe 3)" },
-    { "name": "elo_script_update", "description": "Neue Version einer ELOas-Regel, eines IX-Skripts oder einer Formularseite (Stufe 3)" },
+    { "name": "elo_script_update", "description": "Neue Version einer ELOas-Regel, eines IX-Skripts oder einer Formularseite, Diff und MD5 in der Vorschau (Stufe 3)" },
     { "name": "elo_script_create", "description": "Neues Dokument unter Administration (Stufe 3)" },
     { "name": "elo_ix_reload", "description": "Indexserver-Skripte neu laden mit Ladestand vorher/nachher (Stufe 3)" },
     { "name": "elo_mask_create", "description": "Neue Verschlagwortungsmaske als Kopie einer vorhandenen (Stufe 3)" },
@@ -214,7 +235,11 @@
     { "name": "elo_function_call", "description": "Beliebige registrierte Funktion aufrufen, Vorschau des Aufrufs (Stufe 3)" },
     { "name": "elo_delete", "description": "Als gelöscht markieren, ohne Schalter nur leere Ordnerbäume, Sicherung vorher (Stufe 3)" },
     { "name": "elo_restore", "description": "Gelöschte Objekte wiederherstellen (Stufe 3)" },
-    { "name": "elo_display_profile_set", "description": "Anzeigeprofil von einem Vorbild auf Benutzer übertragen, Bereichen und Masken zuordnen (Stufe 3)" }
+    { "name": "elo_display_profile_set", "description": "Anzeigeprofil von einem Vorbild auf Benutzer übertragen, Bereichen und Masken zuordnen (Stufe 3)" },
+    { "name": "elo_script_compare", "description": "Archiv-Stand eines Skripts gegen lokale Quellen oder das andere Archiv vergleichen (MD5, Diff)" },
+    { "name": "elo_user_rights_set", "description": "Funktionsrechte direkt an einem Konto setzen oder entfernen (Stufe 3)" },
+    { "name": "elo_invalidate_cache", "description": "Zwischenspeicher des Indexservers gezielt leeren, z. B. Benutzer (Stufe 3)" },
+    { "name": "elo_ix_log", "description": "Log des Indexservers lesen und filtern (über SSH, nur wenn eingerichtet)" }
   ],
   "tools_generated": false,
   "compatibility": {

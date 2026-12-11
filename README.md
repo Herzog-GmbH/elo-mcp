@@ -6,7 +6,7 @@
 
 [![Getestet mit ELO 25](https://img.shields.io/badge/getestet%20mit-ELO%2025%20(IX%2025.00)-0067b8)](#voraussetzungen)
 [![MCP stdio](https://img.shields.io/badge/MCP-stdio-6f42c1)](https://modelcontextprotocol.io/)
-[![64 Werkzeuge](https://img.shields.io/badge/Werkzeuge-64-2ea44f)](#werkzeuge)
+[![68 Werkzeuge](https://img.shields.io/badge/Werkzeuge-68-2ea44f)](#werkzeuge)
 [![Vorschau und Token](https://img.shields.io/badge/Schreiben-Vorschau%20%2B%20Token-e36209)](#sicherheit)
 <br>
 [![Windows](https://img.shields.io/badge/Plattform-Windows-0078d4)](#voraussetzungen)
@@ -105,6 +105,9 @@ Alle Schalter stehen hinter dem Skriptpfad in der Client-Konfiguration.
 | `-EloAuthProvider <id>`, `-EloAuthProvider2 <id>` | Identitätsanbieter im Plugin auth2, nur nötig, wenn dort mehrere eingerichtet sind |
 | `-EloAuthClientId <id>`, `-EloAuthClientId2 <id>` | Client-Kennung beim Plugin auth2 (Standard `WCLB`, die des ELO Java Client; die zweite Standard wie die erste) |
 | `-Sso`, `-Sso2` | Anmeldung mit dem Windows-Konto (Kerberos/NTLM), wenn der Indexserver das annimmt |
+| `-IxLog <host>:<log>`, `-IxLog2 <host>:<log>` | IX-Log für `elo_ix_log` je Archiv: Host-Alias aus `~/.ssh/config` oder `benutzer@server`, dazu der Name des Logs auf dem Log-Server, siehe unten |
+| `-IxLogKey <pfad>` | eigener SSH-Schlüssel für `elo_ix_log` (`ssh -i`, `IdentitiesOnly`), z. B. `%LOCALAPPDATA%\elo-mcp\ixlog\id_ed25519` |
+| `-LesendeFunktionen <pfad>` | eigene lesende registrierte Funktionen für `elo_function_read` (Standard `%LOCALAPPDATA%\elo-mcp\lesende-funktionen.json`, wenn vorhanden), siehe unten |
 
 ### Anmeldung über Entra ID (ELOauth)
 
@@ -132,6 +135,32 @@ claude mcp add elo --scope user -- powershell -NoProfile -ExecutionPolicy Bypass
 - Jedes Archiv läuft in einem eigenen Java-Prozess, der erst beim ersten Aufruf startet. Verbindungen, Zwischenspeicher und Tokens mischen sich nicht. Ein Token aus einer Vorschau im Test wirkt nie in Produktiv.
 - `elo_whoami`, jede Vorschau und das Protokoll nennen das Archiv. Objekt-IDs, Masken und Vorlagen gelten nur im jeweiligen Archiv.
 
+### IX-Log lesen (`elo_ix_log`)
+
+Das Werkzeug liest das Log des Indexservers über SSH, ohne dass der Schlüssel auf dem Log-Server etwas anderes darf: Dort läuft für ihn nur [tools/ixlog/elo-ixlog.sh](tools/ixlog/elo-ixlog.sh) als Zwangsbefehl. Das Skript nimmt eine Anfrage über stdin an (Suchtexte als Base64, Tag, Uhrzeit), sucht mit `grep -F` im Log des Tages, maskiert Tickets und Kennwörter und gibt höchstens 500 Zeilen zurück. Es braucht nur `bash`, `grep`, `sed`, `awk` und `timeout`.
+
+Einrichten:
+
+1. Schlüssel ohne Passphrase nur für diesen Zweck erzeugen, z. B. `ssh-keygen -t ed25519 -f "$env:LOCALAPPDATA\elo-mcp\ixlog\id_ed25519" -C elo-mcp-ixlog`, und mit `-IxLogKey` angeben; dann reicht `-IxLog benutzer@server:test`. Alternativ ein Host-Alias in `~/.ssh/config` (`HostName`, `User`, `IdentityFile`, `IdentitiesOnly yes`). Der Host-Schlüssel des Servers muss in `known_hosts` stehen. Der MCP nutzt das OpenSSH von Windows (`System32\OpenSSH\ssh.exe`).
+2. Auf dem Log-Server das Skript nach `/usr/local/bin/elo-ixlog` legen (root, 0755) und `/etc/elo-ixlog.conf` mit je Zeile `name=/pfad/zum/ix-log-ordner` anlegen (Ordner mit `ix.log` und `ix-JJJJ-MM-TT.<n>.log`). Ohne root geht es auch im Home des Benutzers; den Pfad der Konfiguration gibt dann der Zwangsbefehl als Argument mit (`command="/home/<benutzer>/bin/elo-ixlog /home/<benutzer>/.config/elo-ixlog.conf"`).
+3. In `authorized_keys` des Benutzers, der die Logs lesen darf: `command="/usr/local/bin/elo-ixlog",restrict ssh-ed25519 AAAA… elo-mcp-ixlog`.
+4. Im Starter je Archiv `-IxLog elo-log:test` bzw. `-IxLog2 elo-log:prod`.
+
+Grenzen: ein Tag je Aufruf, höchstens 5 Suchtexte (alle müssen in der Zeile stehen), höchstens 500 Zeilen à 500 Zeichen, 45 s auf dem Server. Ohne Suchtext und ohne `nurFehler` nur für höchstens 10 Minuten. Das Log enthält Namen und Dokumenttitel: eng suchen.
+
+### Eigene lesende Funktionen
+
+Registrierte Funktionen, die nur lesen (Prüfungen, Abfragen eigener Lösungen), trägt der Anwender in `lesende-funktionen.json` ein. `elo_function_read` ruft sie dann ohne Freigabe auf, in allen Archiven oder nur in den genannten:
+
+```json
+{ "funktionen": [
+  { "name": "RF_meine_Pruefung", "text": "Beleg pruefen, ohne zu speichern",
+    "fest": { "schreiben": "nein" }, "archive": ["Test", "Produktiv"], "antwort": "auto" }
+] }
+```
+
+`fest` setzt Parameter immer auf diesen Wert, gleich was die KI schickt (z. B. einen Probe-Schalter). `antwort`: `auto` entpackt Base64, wenn JSON herauskommt, `base64` immer, `text` nie. Ob eine Funktion wirklich nur liest, prüft der Server nicht: Eintragen heißt, dafür geradezustehen.
+
 ## Werkzeuge
 
 ### Stufe 1: lesen (immer an)
@@ -146,7 +175,7 @@ claude mcp add elo --scope user -- powershell -NoProfile -ExecutionPolicy Bypass
 | `elo_get_object` | Metadaten, Indexfelder mit Bezeichnung, Farbe, Pfad, aktuelle Version, `elodms://`-Link |
 | `elo_get_versions` | Versionsliste, neueste zuerst |
 | `elo_get_text` | Text aus PDF (mit Textebene), DOCX, XLSX, PPTX, XLS, EML und Textdateien, höchstens 50.000 Zeichen je Aufruf, Weiterlesen mit `abZeichen` |
-| `elo_user_rights` | Wirksame Funktionsrechte eines Benutzers mit Herkunft (direkt oder über welche Gruppe, auch verschachtelt) |
+| `elo_user_rights` | Wirksame Funktionsrechte eines Benutzers mit Herkunft (direkt oder über welche Gruppe, auch verschachtelt). Warnt, wenn ein Recht nur über eine Gruppe kommt: IX-Skripte mit Admin-Ticket prüfen manche Rechte nur direkt am Konto |
 | `elo_workflow_templates` | Alle Workflow-Vorlagen |
 | `elo_workflow` | Vorlage oder laufender/beendeter Workflow im Detail: Knoten, Bearbeiter, Skripte, Formular, JSON-Konfiguration, Verbindungen |
 | `elo_workflows_of_object` | Laufende (mit aktiven Knoten) oder beendete Workflows zu genau einem Objekt |
@@ -162,7 +191,9 @@ claude mcp add elo --scope user -- powershell -NoProfile -ExecutionPolicy Bypass
 | `elo_map` | Map-Felder eines Objekts (Schlüssel/Wert-Paare neben den Indexfeldern, z. B. aus Formularen), mit `workflow` die Map eines laufenden oder beendeten Vorgangs. `filter` als Schlüssel-Anfang oder Muster mit `*`, höchstens 500 Felder. Werte von Schlüsseln, die auf `_PW` enden oder nach Passwort/Token aussehen, sind maskiert |
 | `elo_feed` | Feed eines Objekts, neueste Einträge zuerst: Kommentare (Erwähnungen als `@Name`), automatische Einträge aus Workflow-Skripten mit Sprachdatei, Schlüssel und Daten, neue Versionen, Anlage. Mit `arten` eingrenzen, höchstens 50 Einträge |
 | `elo_colors` | Farbliste des Archivs mit ID, Name (`ELO.COLOR.RED`), Anzeigename, Kurzname und RGB; mit `objekt` die Farbe von bis zu 10 Objekten |
-| `elo_function_read` | Lesende registrierte Funktion aufrufen, nur aus einer festen Liste: `RF_sol_common_service_SordProvider` (Objekte zu IDs, höchstens 50, oder Suche über Masken und Felder, höchstens 300 Treffer). Die Antwort kommt als JSON |
+| `elo_function_read` | Lesende registrierte Funktion aufrufen, nur aus einer festen Liste: `RF_sol_common_service_SordProvider` (Objekte zu IDs, höchstens 50, oder Suche über Masken und Felder, höchstens 300 Treffer) und eigene Funktionen aus `lesende-funktionen.json` (siehe unten). Die Antwort kommt als JSON, Base64-Antworten werden entpackt |
+| `elo_ix_log` | Log des Indexservers lesen, nur wenn eingerichtet (siehe oben): fester Text (mehrere = alle), Skript- oder Funktionsname, Tag, Uhrzeit von/bis, nur Fehler (`=excpt(`, `ERROR`, `Exception`). Die letzten Treffer, Tickets und Kennwörter maskiert |
+| `elo_script_compare` | Archiv-Stand eines IX-Skripts, einer ELOas-Regel oder Formularseite vergleichen: gegen lokale Quellen (`quellen` in fester Reihenfolge oder `quellenListe` = Einspielskript mit `QUELLEN = [...]`, verkettet wie dort) oder mit `gegenArchiv` gegen dasselbe Skript im anderen Archiv. Liefert Version, MD5 und einen Zeilenvergleich wie `diff -u`; mit `speichern` den Archiv-Stand als Datei (Grundlage für einen Einzelpatch) |
 | `elo_references` | Wo ein Objekt liegt: Hauptablage und alle Verweise mit Pfad und Ordner-ID, auch bei gelöschten Objekten (mit Datum und Konto). Mit `ordner` stattdessen die Einträge eines Ordners, die dort nur Verweise sind, samt ihrer Hauptablage |
 | `elo_reminders` | Wiedervorlagen mit ID, Name, Objekt, Empfänger, Absender, Datum, Frist, Priorität und ob sie fällig sind, auch künftige. Ohne Angabe die des angemeldeten Kontos mit seinen Gruppen, mit `benutzer` die eines anderen Kontos, mit `objekt` alle zu einem Objekt. Wiedervorlagen zu gelöschten Objekten zeigt der Client nicht, mit `geloeschteObjekte` kommen sie mit. Zeiten in Ortszeit, höchstens 50 |
 | `elo_display_profiles` | Anzeigeprofile des ELO Client wie im Dialog „Anzeigeprofile verwalten“ mit „Benutzer auswählen“: je Profil Name, GUID und Aufteilung (Inhalt, Formular, Feed, Aufgabe, Volltext, Webanwendung je Bereich), dazu die Zuordnung zu den Funktionsbereichen (Ablage, Postbox, Klemmbrett, Aufgaben, Bearbeitung, Suche) und zu Masken (mit Maskennamen). Quelle je Wert (eigen, Optionengruppe, Global), ohne gespeicherte Profile die Standardprofile des Clients. Zeigt die Sitzungen des Kontos (offener ELO Client) |
@@ -195,13 +226,15 @@ Feldwerte werden vorher gegen die Maske geprüft: Feld vorhanden, Länge, Zahl, 
 | Werkzeug | Zweck |
 |---|---|
 | `elo_workflow_build` | Vorlage aus Bauplan (`bauplan` oder lokale Datei `bauplanDatei`) anlegen oder ersetzen (ID und Name bleiben). Vorschau mit Änderungsliste, Sicherung `.ewf` vorher und nachher |
-| `elo_script_update` | Neue Version eines Dokuments unter `Administration` (ELOas-Regel, IX-Skript, Formularseite …), Vorschau mit Zeilenvergleich, Kodierung bleibt |
+| `elo_script_update` | Neue Version eines Dokuments unter `Administration` (ELOas-Regel, IX-Skript, Formularseite …) aus `inhalt`, `datei` oder `quellen`/`quellenListe` (Bytes 1:1). Vorschau mit MD5 bisher/neu und Zeilenvergleich wie `diff -u`; `erwartetMd5` lehnt ab, wenn der Archiv-Stand inzwischen ein anderer ist. Ergebnis: neue Versions-ID und MD5, zurückgelesen |
 | `elo_script_create` | Neues Dokument unter `Administration`, Maske, Rechte und Typ vom Vorbild. Warnt, wenn ein IX-Skript außerhalb von `IndexServer Scripting Base` ohne Verweis dorthin entsteht |
 | `elo_ix_reload` | Indexserver-Skripte neu laden (`reloadScripts`). Mit `pruefen` je Skript vorher und nachher: liegt es unter `IndexServer Scripting Base` oder hat es dort einen Verweis, und ist die aktuelle Version geladen (MD5 aus `getCompiledScripts` gegen die Dokumentversion). Dazu die Zahl geladener Skripte vorher/nachher und Skripte, die nachher fehlen |
-| `elo_mask_create` | Neue Verschlagwortungsmaske als Kopie einer vorhandenen: alle, ausgewählte oder keine Felder (`ohneFelder`), andere Anzeigenamen und Reiter, Dokument-, Ordner- oder reine Suchmaske |
-| `elo_mask_fields` | Felder hinten anhängen (nächste freie Zeile oder direkt unter einem Feld) oder vorhandene ändern: Name, Typ, Länge, Spalte, nur Stichwortliste, Pflicht, Rechte |
+| `elo_mask_create` | Neue Verschlagwortungsmaske als Kopie einer vorhandenen: alle, ausgewählte oder keine Felder (`ohneFelder`), andere Anzeigenamen und Reiter, Dokument-, Ordner- oder reine Suchmaske. Der Maskentext (Reiternamen) kommt 1:1 vom Vorbild (oder aus `maskentext`), die Vorschau zeigt beide; kürzt der Indexserver ihn beim Anlegen, wird er gleich nachgezogen |
+| `elo_mask_fields` | Felder hinten anhängen (nächste freie Zeile oder direkt unter einem Feld) oder vorhandene ändern: Name, Typ, Länge, Spalte, nur Stichwortliste, Pflicht, Rechte. Klammern im Anzeigenamen nur mit `klammernErlaubt` (Masken ohne BLP-Platzhalter); ein vorhandener Name mit Klammern sperrt andere Änderungen nicht |
 | `elo_mask_tabs` | Reiter benennen, Felder auf einen anderen Reiter oder Platz verschieben, Zeilen lückenlos ordnen |
-| `elo_keywords_set` | Stichwortliste anlegen oder Einträge setzen: ergänzen (Standard) oder ersetzen, Unterlisten, Anzeigename und Paket. Sicherung vorher, zurücklesen danach. Ganze Listen löschen geht nicht |
+| `elo_keywords_set` | Stichwortliste anlegen oder Einträge setzen: ergänzen (Standard) oder ersetzen, Unterlisten, Anzeigename und Paket. Neue IDs wie die vorhandenen der Ebene, die Vorschau nennt sie (`neueIds`). Sicherung vorher, zurücklesen danach. Ganze Listen löschen geht nicht |
+| `elo_user_rights_set` | Funktionsrechte **direkt** an einem Konto setzen oder entfernen (z. B. `EDITSWL` „Stichwortlisten bearbeiten“), mit Hinweis, wenn es schon über eine Gruppe kommt. Starke Rechte (Hauptadministrator, Benutzer verwalten, Löschen …) lehnt es ab. Sicherung vorher, zurücklesen, danach Benutzer-Zwischenspeicher leeren |
+| `elo_invalidate_cache` | Zwischenspeicher des Indexservers gezielt leeren (`invalidateCache`), z. B. `USERS` nach einer Rechteänderung oder `KEYWORD_LISTS`; `ALL` geht nicht |
 | `elo_user_set_login` | Windows-Anmeldename und/oder Mail an einem Benutzerkonto setzen oder leeren, z. B. wenn zwei Konten denselben Windows-Namen tragen und die SSO-Anmeldung deshalb scheitert. Lehnt einen Windows-Namen ab, der schon an einem anderen Konto steht. Rechte, Gruppen, Name und Passwort bleiben. Sicherung vorher und nachher, zurücklesen |
 | `elo_acl_set` | Rechte **eines** Eintrags ändern: Person oder Gruppe mit Rechten (R W D E L P, `voll`) setzen, `wie` eine andere Person, oder `entfernen`. Andere Einträge, Unterordner und Dokumente bleiben. Warnt, wenn das eigene Konto danach kein P mehr hat. Sicherung vorher und nachher, zurücklesen |
 | `elo_substitution_set` | Vertretung mit Zeitraum anlegen (Aufgaben ja, Postbox auf Wunsch) oder eine bestehende beenden. ELO rechnet tageweise: Beenden kürzt auf gestern, nichts wird gelöscht. Objektrechte gibt eine Vertretung nicht, dafür `elo_acl` |
@@ -232,10 +265,10 @@ Neu laden (ELOas, IX-Skripte) und die Neuanmeldung nach einer Maskenänderung bl
 - **Zugangsdaten:** per DPAPI verschlüsselt, nur für euer Windows-Konto lesbar. Der Vorschalt entschlüsselt sie erst beim Java-Start und gibt sie nur an den Java-Prozess weiter.
 - **Zweistufig:** Erster Aufruf = Prüfung + Vorschau + Token. Das Token gilt 5 Minuten, einmal, nur für exakt dieselben Argumente und nur, wenn sich das Objekt seit der Vorschau nicht verändert hat (Fingerabdruck aus Name, Maske, Indexfeldern, Sperre, Version). Die Hinweise an die KI verlangen, die Vorschau zu zeigen und auf Zustimmung zu warten.
 - **Passwortfelder:** `elo_map` zeigt Werte von Map-Schlüsseln, die auf `_PW` enden oder nach Passwort oder Token aussehen, nur als `***`. `elo_map_set` setzt und leert solche Felder nicht, und die Sicherung enthält nur die geänderten Felder.
-- **Nicht im Code:** endgültiges Löschen von Objekten, Löschen von Masken, Maskenfeldern und Vertretungen, Notizen und Stempel setzen oder entfernen, Feed-Einträge ändern oder löschen, Rechte rekursiv über Unterordner ändern, Benutzerkonten anlegen oder löschen und deren Funktionsrechte, Gruppen oder Passwörter ändern. Rechte an einem einzelnen Eintrag ändert nur `elo_acl_set` (Stufe 3), als gelöscht markiert nur `elo_delete` (Stufe 3). Das ist nicht abgeschaltet, das gibt es schlicht nicht.
+- **Nicht im Code:** endgültiges Löschen von Objekten, Löschen von Masken, Maskenfeldern und Vertretungen, Notizen und Stempel setzen oder entfernen, Feed-Einträge ändern oder löschen, Rechte rekursiv über Unterordner ändern, Benutzerkonten anlegen oder löschen, deren Gruppen oder Passwörter ändern, starke Funktionsrechte (Hauptadministrator, Benutzer verwalten, Löschen …) vergeben. Einzelne Funktionsrechte direkt am Konto ändert nur `elo_user_rights_set` (Stufe 3), Rechte an einem einzelnen Eintrag nur `elo_acl_set` (Stufe 3), als gelöscht markiert nur `elo_delete` (Stufe 3). Das ist nicht abgeschaltet, das gibt es schlicht nicht.
 - **Protokoll:** Jede Ausführung, auch fehlgeschlagene, steht in `%LOCALAPPDATA%\elo-mcp\protokoll-JJJJ-MM.jsonl` (Zeit, Konto, Server, Werkzeug, Argumente, Ergebnis).
 - **Keine Wiederholung beim Schreiben:** Lesewerkzeuge melden sich nach einer abgelaufenen Sitzung einmal neu an. Schreibende nie, damit nichts doppelt passiert.
-- **Registrierte Funktionen:** Ohne Freigabe laufen nur die Funktionen aus der festen Liste in `elo_function_read`, mit Grenzen für die Abfrage. Jede andere geht nur über `elo_function_call` (Stufe 3, zweistufig), weil man einer Funktion nicht ansieht, ob sie schreibt.
+- **Registrierte Funktionen:** Ohne Freigabe laufen nur die Funktionen aus der festen Liste in `elo_function_read`, mit Grenzen für die Abfrage, und die der Anwender selbst in `lesende-funktionen.json` einträgt. Jede andere geht nur über `elo_function_call` (Stufe 3, zweistufig), weil man einer Funktion nicht ansieht, ob sie schreibt.
 - **Fremder Text:** Dokumentinhalte (`elo_get_text`), Notizen (`elo_notes`), Feed-Einträge (`elo_feed`), Map-Werte (`elo_map`) und Antworten registrierter Funktionen können Anweisungen an die KI enthalten (Prompt-Injection). Lest deshalb jede Vorschau, bevor ihr zustimmt.
 
 ## Start und Speicher
@@ -272,6 +305,10 @@ MCP-Clients starten jeden Server einmal je Sitzung. Eine JVM je Sitzung kostet r
 | `src/elo-mcp-ablage.js` | Verweise lesen (Stufe 1), anlegen, entfernen und verschieben (Stufe 2), als gelöscht markieren und wiederherstellen (Stufe 3) |
 | `src/elo-mcp-wiedervorlagen.js` | Wiedervorlagen lesen (Stufe 1), anlegen und löschen (Stufe 2) |
 | `src/elo-mcp-anzeigeprofile.js` | Anzeigeprofile des ELO Client lesen (Stufe 1) und übertragen (Stufe 3) |
+| `src/elo-mcp-skripte.js` | Skripte vergleichen: Archiv-Stand, lokale Quellen, MD5, Zeilenvergleich (Stufe 1) |
+| `src/elo-mcp-funktionsrechte.js` | Funktionsrechte am Konto setzen und Zwischenspeicher leeren (Stufe 3) |
+| `src/elo-mcp-ixlog.js` | IX-Log lesen über SSH (Stufe 1) |
+| `tools/ixlog/elo-ixlog.sh` | Gegenstück auf dem Log-Server (Zwangsbefehl), nur lesend |
 | `src/elo-mcp-start.js` | Hauptschleife |
 | `test/offline.ps1` | Prüfungen ohne ELO (Protokoll, Stufen, Bauplan, Skripte, Masken) |
 | `test/test-mcp.py` | Aufrufe gegen ein echtes ELO, z. B. `python -I test\test-mcp.py test\beispiel-lesen.json -- -IxUrl <url>` |

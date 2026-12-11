@@ -6,7 +6,8 @@
  *
  * elo_colors (Stufe 1)         Farbliste des Archivs, auf Wunsch die Farbe einzelner Objekte
  * elo_color_set (Stufe 2)      Farbe eines Objekts setzen (ID oder Name), Vorschau bisher/neu, Sicherung
- * elo_function_read (Stufe 1)  registrierte Funktion aufrufen, nur eine feste Liste lesender Funktionen
+ * elo_function_read (Stufe 1)  registrierte Funktion aufrufen, nur eine feste Liste lesender Funktionen, erweiterbar ueber
+ *                              eine lokale Datei (lesende-funktionen.json, Schalter -LesendeFunktionen); Base64-Antworten entpackt
  * elo_function_call (Stufe 3)  beliebige registrierte Funktion, zweistufig mit Vorschau des Aufrufs
  * elo_form_reload (Stufe 3)    Formulardesigner "Aktualisieren": ELOwf liest die Formulare neu
  *
@@ -196,7 +197,69 @@ var RF_LESEND = {
     }
   }
 };
+/* Eigene lesende Funktionen aus einer lokalen Datei (Pfad in ELO_MCP_RF_LESEND, setzt elo-mcp.ps1; Standard
+   %LOCALAPPDATA%\elo-mcp\lesende-funktionen.json). Format:
+     { "funktionen": [ { "name": "RF_...", "text": "was sie liefert", "fest": { "schreiben": "nein" },
+                         "archive": ["Test", "Produktiv"], "antwort": "auto" | "base64" | "text" } ] }
+   fest: Parameter, die immer so gesetzt werden (ueberschreiben, was der Aufruf mitgibt) - damit bleibt eine Funktion,
+   die auf Wunsch schreibt, beim Lesen. archive: nur dort erlaubt (ohne Angabe ueberall). Die Datei pflegt der Mensch;
+   nur eintragen, was wirklich nur liest. */
+var RF_EIGENE = { datei: "", fehler: "", namen: [] };
+/* Ein Eintrag aus lesende-funktionen.json; null, wenn er nicht taugt (Grund im Log). */
+function rfEigenerEintrag(e, i) {
+  e = e || {};
+  var name = trim(e.name);
+  if (!RX_RF.test(name)) { log("lesende-funktionen: Eintrag " + (i + 1) + " ohne gueltigen Namen RF_..., ignoriert"); return null; }
+  if (hat(RF_LESEND, name) && !RF_LESEND[name].eigen) { log("lesende-funktionen: " + name + " ist schon eingebaut, ignoriert"); return null; }
+  var fest = istObjekt(e.fest) ? e.fest : {}, archive = e.archive instanceof Array ? e.archive.map(function (x) { return trim(x).toLowerCase(); }) : null;
+  var antwort = trim(e.antwort) || "auto";
+  if (["auto", "base64", "text"].indexOf(antwort) < 0) antwort = "auto";
+  return { name: name, eigen: true, text: trim(e.text) || "eigene lesende Funktion", fest: fest, archive: archive, antwort: antwort,
+    pruefen: function (p, warn) {
+      if (p === undefined || p === null) p = {};
+      if (!istObjekt(p)) fail(name + ": parameter als JSON-Objekt angeben.");
+      var gesetzt = [];
+      for (var k in fest) if (hat(fest, k)) { if (hat(p, k) && JSON.stringify(p[k]) !== JSON.stringify(fest[k])) gesetzt.push(k + " (statt " + JSON.stringify(p[k]) + ")"); p[k] = fest[k]; }
+      if (gesetzt.length) warn.push("Fest gesetzt laut lesende-funktionen.json: " + gesetzt.join(", ") + ".");
+      return p;
+    } };
+}
+
+function rfEigeneLaden() {
+  var pfad = trim(java.lang.System.getenv("ELO_MCP_RF_LESEND"));
+  if (!pfad) return;
+  RF_EIGENE.datei = pfad;
+  try {
+    var f = new java.io.File(pfad);
+    if (!f.isFile()) { RF_EIGENE.fehler = "Datei nicht gefunden"; return; }
+    var j = JSON.parse(S(new java.lang.String(java.nio.file.Files.readAllBytes(f.toPath()), "UTF-8")).replace(/^\ufeff/, ""));
+    var liste = j && j.funktionen instanceof Array ? j.funktionen : null;
+    if (!liste) { RF_EIGENE.fehler = "kein Feld funktionen (Liste)"; return; }
+    for (var i = 0; i < liste.length; i++) {
+      var d = rfEigenerEintrag(liste[i], i);
+      if (d) { RF_LESEND[d.name] = d; RF_EIGENE.namen.push(d.name); }
+    }
+  } catch (e) { RF_EIGENE.fehler = S(e.message || e); }
+  if (RF_EIGENE.fehler) log("lesende-funktionen " + pfad + ": " + RF_EIGENE.fehler);
+}
+rfEigeneLaden();
+
 function rfLesendNamen() { var n = []; for (var k in RF_LESEND) if (hat(RF_LESEND, k)) n.push(k); return n; }
+function rfFestText(f) { var t = []; for (var k in f) if (hat(f, k)) t.push(k + "=" + JSON.stringify(f[k])); return t.join(", "); }
+function rfErlaubtHier(def) { return !def.archive || !ARCHIV_NAME || def.archive.indexOf(ARCHIV_NAME.toLowerCase()) >= 0; }
+
+/* Base64-Antwort erkennen und entpacken: Zeichenvorrat und Laenge passen, und das Ergebnis ist gueltiges UTF-8
+   (bei "auto" zusaetzlich JSON-artig: beginnt mit { oder [). */
+function rfBase64(t, art) {
+  var roh = S(t).replace(/\s+/g, "");
+  if (art === "text" || roh.length < 8 || roh.length % 4 !== 0 || !/^[A-Za-z0-9+\/]+={0,2}$/.test(roh)) return null;
+  try {
+    var b = java.util.Base64.getDecoder().decode(roh);
+    var dec = java.nio.charset.StandardCharsets.UTF_8.newDecoder(), klar = S(dec.decode(java.nio.ByteBuffer.wrap(b)).toString()).replace(/^\ufeff/, "");
+    if (art !== "base64" && !/^\s*[\[{]/.test(klar)) return null;
+    return klar;
+  } catch (e) { return null; }
+}
 
 function rfParameterText(v) {
   var t;
@@ -220,11 +283,14 @@ function rfAufrufen(name, text) {
   return { text: S(r.getStringValue()), typ: t, hinweis: "Antworttyp " + t + " (AnyC) wird nicht ausgewertet, gezeigt ist nur der Textwert." };
 }
 
-function rfAntwort(name, r, warn) {
+function rfAntwort(name, r, warn, art) {
   var o = { funktion: name }, t = r.text;
   if (warn && warn.length) o.hinweise = warn;
   if (r.typ !== undefined) { o.typ = r.typ; o.hinweis = r.hinweis; }
   if (t === undefined) { o.ergebnis = r.wert; return o; }
+  var klar = rfBase64(t, art || "auto");
+  if (klar !== null) { o.base64 = "entpackt (" + t.length + " Zeichen Base64)"; t = klar; }
+  else if (art === "base64") o.base64 = "Antwort ist kein gueltiges Base64/UTF-8 - gezeigt wie geliefert";
   if (t.length > LIMIT_RF.antwort) { o.zeichen = t.length; o.abgeschnitten = true; o.text = t.substring(0, LIMIT_RF.antwort); return o; }
   try { o.ergebnis = JSON.parse(t); } catch (e) { o.text = t; }
   return o;
@@ -232,16 +298,24 @@ function rfAntwort(name, r, warn) {
 
 tool("elo_function_read",
   "Ruft eine lesende registrierte Funktion des Indexservers auf (ohne Freigabe), nur aus einer festen Liste: " + (function () {
-    var t = []; for (var k in RF_LESEND) if (hat(RF_LESEND, k)) t.push(k + " (" + RF_LESEND[k].text + ")"); return t.join("; ");
-  })() + ". Die Antwort kommt als JSON, hoechstens " + LIMIT_RF.antwort + " Zeichen. Andere Funktionen: elo_function_call (Stufe 3).",
+    var t = [];
+    for (var k in RF_LESEND) if (hat(RF_LESEND, k)) {
+      var d = RF_LESEND[k];
+      t.push(k + " (" + d.text + (d.eigen ? "; eigene" + (d.archive ? ", nur Archiv " + d.archive.join("/") : "") + (rfFestText(d.fest) ? ", fest " + rfFestText(d.fest) : "") : "") + ")");
+    }
+    return t.join("; ");
+  })() + ". Weitere lesende Funktionen traegt der Anwender in die Datei lesende-funktionen.json ein (Schalter -LesendeFunktionen). " +
+  "Die Antwort kommt als JSON (Base64-Antworten werden entpackt), hoechstens " + LIMIT_RF.antwort + " Zeichen. Andere Funktionen: elo_function_call (Stufe 3).",
   { funktion: { type: "string", enum: rfLesendNamen(), description: "Name der Funktion" },
     parameter: { type: "object", description: "Parameter als JSON-Objekt, wie die Funktion ihn erwartet" } },
   ["funktion", "parameter"], function (a) {
     var name = trim(a.funktion), warn = [], p = a.parameter;
-    if (!hat(RF_LESEND, name)) fail("'" + name + "' steht nicht in der Liste lesender Funktionen (" + rfLesendNamen().join(", ") + "). Andere: elo_function_call.");
+    if (!hat(RF_LESEND, name)) fail("'" + name + "' steht nicht in der Liste lesender Funktionen (" + rfLesendNamen().join(", ") + "). Andere: elo_function_call; dauerhaft lesende eigene Funktionen traegt der Anwender in lesende-funktionen.json ein.");
+    var def = RF_LESEND[name];
+    if (!rfErlaubtHier(def)) fail(name + " ist laut lesende-funktionen.json nur im Archiv " + def.archive.join(", ") + " als lesend eingetragen.");
     if (typeof p === "string") { try { p = JSON.parse(p); } catch (e) { fail("parameter ist kein gueltiges JSON."); } }
-    p = RF_LESEND[name].pruefen(istObjekt(p) ? kopie(p) : p, warn);
-    return rfAntwort(name, rfAufrufen(name, rfParameterText(p)), warn);
+    p = def.pruefen(istObjekt(p) ? kopie(p) : p, warn);
+    return rfAntwort(name, rfAufrufen(name, rfParameterText(p)), warn, def.antwort);
   });
 
 function rfPlan(a) {
@@ -250,7 +324,7 @@ function rfPlan(a) {
   var text = rfParameterText(a.parameter), zeigen = text;
   try { zeigen = text ? JSON.parse(text) : "(leer)"; } catch (e) {}
   if (text.length > LIMIT_RF.vorschau) zeigen = text.substring(0, LIMIT_RF.vorschau) + " ...";
-  if (hat(RF_LESEND, name)) warn.push("Diese Funktion liest nur; ohne Freigabe geht sie ueber elo_function_read (mit Grenzen fuer die Abfrage).");
+  if (hat(RF_LESEND, name) && rfErlaubtHier(RF_LESEND[name])) warn.push("Diese Funktion ist als lesend eingetragen; ohne Freigabe geht sie ueber elo_function_read" + (RF_LESEND[name].eigen && rfFestText(RF_LESEND[name].fest) ? " (dort immer mit " + rfFestText(RF_LESEND[name].fest) + ")" : " (mit Grenzen fuer die Abfrage)") + ".");
   else warn.push("Was die Funktion tut, prueft dieser Server nicht. Registrierte Funktionen laufen auf dem Indexserver und koennen schreiben, loeschen oder mit Adminrechten arbeiten. " +
                  "Vorher den Quelltext der Funktion ansehen.");
   try { konto = S(ELO.connect().getLoginResult().getUser().getName()); } catch (e) {}
@@ -261,7 +335,7 @@ function rfPlan(a) {
 tool("elo_function_call",
   "Ruft eine beliebige registrierte Funktion des Indexservers auf (RF_..., z. B. aus Business Solutions oder eigenen IX-Skripten), zweistufig: " +
   "Vorschau zeigt Funktion und Parameter, erst mit token wird aufgerufen. Was die Funktion tut, prueft der Server nicht; sie kann schreiben. " +
-  "Parameter gehen als Text (JSON) an die Funktion, die Antwort kommt als JSON oder Text, hoechstens " + LIMIT_RF.antwort + " Zeichen. Nur mit -Bauen. " +
+  "Parameter gehen als Text (JSON) an die Funktion, die Antwort kommt als JSON oder Text (Base64 mit JSON darin wird entpackt), hoechstens " + LIMIT_RF.antwort + " Zeichen. Nur mit -Bauen. " +
   "Lesende Funktionen aus der festen Liste gehen ohne Freigabe ueber elo_function_read.",
   { funktion: { type: "string", description: "Name, beginnt mit RF_" },
     parameter: { description: "Parameter als JSON-Objekt oder als Text", anyOf: [{ type: "object" }, { type: "string" }] },

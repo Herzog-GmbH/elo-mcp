@@ -19,7 +19,8 @@
  *     "Kuendigungsfrist in Monaten"), sonst liegt die Beschriftung unter dem Feld.
  *   - Jede Zeile hat Rechte (aclItems). Ohne Eintrag sehen nur Administratoren den Wert.
  *   - Keine Klammern in Anzeigenamen: Programme wie ACTIWARE BLP geben Felder als [NDF.<Name>] weiter,
- *     "(" startet dort eine Formatangabe.
+ *     "(" startet dort eine Formatangabe. Wer die Maske nicht in BLP nutzt, schaltet das mit klammernErlaubt ab
+ *     (dann nur Hinweis). Ein vorhandener Name mit Klammern sperrt Aenderungen an anderen Angaben des Felds nicht.
  *   - Zeilen nie umsortieren: manche Programme (z. B. der Maskenbaustein von ACTIWARE BLP) zaehlen Felder nach
  *     Position. Neue Felder nur hinten anhaengen.
  *   - Zeilen-IDs 50 bis 59 sind von ELO reserviert (ELO_XLINK, ELO_FNAME ...), hoechstens 199.
@@ -235,8 +236,9 @@ function freieId(lines) {
 
 /* Prueft Reiter, Zeilen, Rechte und Namen. Verstoesse an Feldern aus beruehrt (oder alle, wenn alle=true) sind Fehler,
    die uebrigen bestehende Maengel (Hinweis). */
-function layoutPruefen(namen, lines, beruehrt, alle) {
+function layoutPruefen(namen, lines, beruehrt, alle, opt) {
   var fehler = [], hinweise = [], platz = {}, gesehen = {}, ids = {}, keys = {}, proReiter = {};
+  opt = opt || {};
   function melde(key, text) { (alle || beruehrt[key] ? fehler : hinweise).push(text); }
   for (var i = 0; i < lines.length; i++) {
     var l = lines[i], key = keyOf(l), name = S(l.getName()), tab = l.getTabIndex(), id = l.getId();
@@ -245,7 +247,14 @@ function layoutPruefen(namen, lines, beruehrt, alle) {
     if (ids[id] !== undefined) melde(key, "Zeilen-ID " + id + " doppelt (" + ids[id] + " und " + key + ").");
     ids[id] = key;
     if (id > 199) melde(key, "Feld " + key + ": Zeilen-ID " + id + " ueber 199.");
-    if (KLAMMER.test(name)) melde(key, "Feld " + key + " '" + name + "': Klammern im Anzeigenamen stoeren BLP-Platzhalter [NDF.<Name>].");
+    if (KLAMMER.test(name)) {
+      var kt = "Feld " + key + " '" + name + "': Klammern im Anzeigenamen stoeren BLP-Platzhalter [NDF.<Name>]";
+      /* Fehler nur, wenn der Name jetzt gesetzt wird (oder die ganze Maske neu entsteht) und Klammern nicht erlaubt sind. */
+      if (opt.klammern && opt.namenNeu && opt.namenNeu[key]) { /* schon beim Setzen gemeldet */ }
+      else if (opt.klammern) hinweise.push(kt + " (erlaubt mit klammernErlaubt; in BLP das Feld nicht ueber den Namen ansprechen).");
+      else if (opt.namenNeu && !opt.namenNeu[key]) hinweise.push(kt + " (bestehender Name).");
+      else melde(key, kt + ". Ohne BLP-Nutzung: klammernErlaubt=true; sonst z. B. 'Kartenziffern, letzte 4' statt 'Kartenziffern (letzte 4)'.");
+    }
     if (gesehen[name]) hinweise.push("Anzeigename '" + name + "' doppelt (" + gesehen[name] + " und " + key + ") - in BLP ([NDF.<Name>]) nicht unterscheidbar.");
     gesehen[name] = key;
     if (!hatRechte(l)) {
@@ -356,7 +365,7 @@ function maskeAendern(maskeId, fp, anwenden) {
     for (var i = 0; i < z.length; i++) altKeys.push(keyOf(z[i]));
     var vorher = sichereMaske(m, "-vorher");
     var r = anwenden(m, []);
-    var lp = layoutPruefen(r.namen, r.lines, r.beruehrt, r.alle);
+    var lp = layoutPruefen(r.namen, r.lines, r.beruehrt, r.alle, r.opt);
     if (lp.fehler.length) fail("Nicht gespeichert, Regeln verletzt:\n- " + lp.fehler.join("\n- "));
     for (var k = 0; k < altKeys.length; k++) if (keyOf(r.lines[k]) !== altKeys[k]) fail("Interner Fehler: Zeilenfolge wuerde sich aendern (Position " + k + "). Nichts gespeichert.");
     var soll = { text: S(m.getText()), sig: [] };
@@ -380,7 +389,7 @@ function maskenWerkzeug(name, a, aktion, anwenden) {
     if (S(m.getLockName())) fail("Maske ist gesperrt von " + S(m.getLockName()) + ".");
     var fp = fpMaske(m), vorher = m.getLines().length;
     var r = anwenden(m, warn);
-    var lp = layoutPruefen(r.namen, r.lines, r.beruehrt, r.alle);
+    var lp = layoutPruefen(r.namen, r.lines, r.beruehrt, r.alle, r.opt);
     if (lp.fehler.length) fail("Regeln verletzt, nichts geaendert:\n- " + lp.fehler.join("\n- ") + (lp.hinweise.length ? "\nBestehende Maengel:\n- " + lp.hinweise.join("\n- ") : ""));
     for (var i = 0; i < lp.hinweise.length; i++) warn.push("Bestehend: " + lp.hinweise[i]);
     warn.push("Im ELO Client erst nach Neuanmeldung sichtbar.");
@@ -396,7 +405,7 @@ function maskenWerkzeug(name, a, aktion, anwenden) {
 
 function felderAnwenden(a) {
   return function (m, warn) {
-    var lines = alsListe(m.getLines()), namen = reiterNamen(m.getText()), altLines = lines.slice(), byKey = {}, bericht = [], beruehrt = {}, gesehen = {};
+    var lines = alsListe(m.getLines()), namen = reiterNamen(m.getText()), altLines = lines.slice(), byKey = {}, bericht = [], beruehrt = {}, gesehen = {}, namenNeu = {};
     for (var i = 0; i < lines.length; i++) byKey[keyOf(lines[i])] = lines[i];
     if (!a.felder || !a.felder.length) fail("felder fehlt oder ist leer.");
     for (var n = 0; n < a.felder.length; n++) {
@@ -406,7 +415,12 @@ function felderAnwenden(a) {
       gesehen[key] = true;
       var name = f.name === undefined ? null : trim(f.name);
       if (name !== null && !name) fail("Feld " + key + ": name ist leer.");
-      if (name && KLAMMER.test(name)) fail("Feld " + key + " '" + name + "': keine Klammern im Anzeigenamen - BLP gibt Felder als [NDF.<Name>] weiter, '(' startet dort eine Formatangabe.");
+      if (name && KLAMMER.test(name)) {
+        if (!a.klammernErlaubt) fail("Feld " + key + " '" + name + "': keine Klammern im Anzeigenamen - BLP gibt Felder als [NDF.<Name>] weiter, '(' startet dort eine Formatangabe. " +
+                                     "Wird die Maske nicht in BLP genutzt: klammernErlaubt=true. Sonst z. B. 'Kartenziffern, letzte 4' statt 'Kartenziffern (letzte 4)'.");
+        warn.push("Feld " + key + " '" + name + "': Klammern im Anzeigenamen (klammernErlaubt) - in BLP ist das Feld nicht als [NDF.<Name>] nutzbar.");
+      }
+      if (name !== null) namenNeu[key] = true;
       var l = byKey[key], ae = [];
       if (l) {
         if (f.reiter !== undefined || f.nach !== undefined) fail("Feld " + key + " gibt es schon. Verschieben auf einen anderen Reiter oder Platz geht mit elo_mask_tabs (verschieben).");
@@ -481,7 +495,7 @@ function felderAnwenden(a) {
       bericht.push({ feld: key, aktion: "aendern", aenderungen: ae });
     }
     m.setLines(jarr("DocMaskLine", lines));
-    return { lines: lines, namen: namen, bericht: bericht, beruehrt: beruehrt, alle: false };
+    return { lines: lines, namen: namen, bericht: bericht, beruehrt: beruehrt, alle: false, opt: { klammern: !!a.klammernErlaubt, namenNeu: namenNeu } };
   };
 }
 
@@ -538,7 +552,7 @@ function reiterAnwenden(a) {
     }
     if (!bericht.length) fail("Keine Aenderung - Reiter und Zeilen sind schon so.");
     m.setLines(jarr("DocMaskLine", lines));
-    return { lines: lines, namen: namen, bericht: bericht, beruehrt: beruehrt, alle: !!a.ordnen };
+    return { lines: lines, namen: namen, bericht: bericht, beruehrt: beruehrt, alle: !!a.ordnen, opt: { namenNeu: {} } };
   };
 }
 
@@ -570,7 +584,19 @@ function aufbauPlan(vorbild, a) {
     if (!trim(a.namen[n])) fail("namen: leerer Name fuer " + nk + ".");
     umbenennen[nk] = trim(a.namen[n]);
   }
-  return { namen: a.reiter !== undefined ? pruefeReiterNamen(a.reiter) : reiterNamen(vorbild.getText()), auswahl: auswahl, umbenennen: umbenennen, ohneFelder: !!a.ohneFelder };
+  var vt = S(vorbild.getText()), namen, text;
+  if (a.maskentext !== undefined) {
+    if (a.reiter !== undefined) fail("maskentext und reiter zusammen geht nicht.");
+    text = S(a.maskentext);
+    namen = pruefeReiterNamen(text.split("|"));
+  } else if (a.reiter !== undefined) {
+    namen = pruefeReiterNamen(a.reiter);
+    /* So viele Eintraege wie im Vorbild (ueblich fuenf: "Basis||||"), mindestens so viele wie Reiter. */
+    var t = namen.slice(), soll = Math.max(REITER_FELDER, vt.split("|").length);
+    while (t.length < soll) t.push("");
+    text = t.join("|");
+  } else { namen = reiterNamen(vt); text = vt; }
+  return { namen: namen, text: text, auswahl: auswahl, umbenennen: umbenennen, ohneFelder: !!a.ohneFelder, klammern: !!a.klammernErlaubt };
 }
 
 /* Zeilen des Vorbilds fuer die neue Maske zurechtlegen: Auswahl, Namen, Reiter mit Namen, Rechte, Spalte, Zeilen je Reiter. */
@@ -666,8 +692,22 @@ var P_RECHTE = { description: "Rechte der Zeile: 'wie' (Standard, wie die erste 
                  anyOf: [{ type: "string", enum: ["wie", "jeder_lesen", "jeder_schreiben"] },
                          { type: "array", items: { type: "object", properties: { name: { type: "string" }, rechte: { type: "string" } }, required: ["name"], additionalProperties: false } }] };
 
+/* Maskentext einer gerade angelegten Maske auf den Sollwert setzen (sperren, nur Text, speichern). Liefert "bisher -> neu". */
+function maskentextNachziehen(id, bisher, soll) {
+  var m = maskeHolen(id, true), gespeichert = false;
+  try {
+    m.setText(soll);
+    ELO.ix().checkinDocMask(m, DMC.mbAll, IXC.LockC.YES);
+    gespeichert = true;
+  } finally {
+    if (!gespeichert) { try { ELO.ix().checkinDocMask(m, DMC.mbOnlyLock, IXC.LockC.YES); } catch (e) { log("Maske " + id + " entsperren fehlgeschlagen: " + e); } }
+  }
+  cachesLeeren();
+  return "'" + bisher + "' -> '" + soll + "' (der Indexserver hatte den Text beim Anlegen veraendert)";
+}
+
 tool("elo_mask_create",
-  "Legt eine neue Verschlagwortungsmaske als Kopie einer vorhandenen an (zweistufig, Stufe 3 bauen). Uebernimmt alle, ausgewaehlte oder keine Felder (ohneFelder) mit Feldgruppe, Typ, Rechten und Stichwortbindung, dazu Maskenrechte und Dokumentrechte-Vorgabe. Art Dokument-, Ordner- oder reine Suchmaske. Reiter nach Vorgabe, Felder von Reitern ohne Namen kommen auf Reiter 0, Zeilen je Reiter fortlaufend (Reiter 0 ab Zeile 4). Workflow beim Ablegen wird nicht uebernommen. Weitere Felder danach mit elo_mask_fields.",
+  "Legt eine neue Verschlagwortungsmaske als Kopie einer vorhandenen an (zweistufig, Stufe 3 bauen). Uebernimmt alle, ausgewaehlte oder keine Felder (ohneFelder) mit Feldgruppe, Typ, Rechten und Stichwortbindung, dazu Maskenrechte und Dokumentrechte-Vorgabe. Art Dokument-, Ordner- oder reine Suchmaske. Reiter nach Vorgabe, Felder von Reitern ohne Namen kommen auf Reiter 0, Zeilen je Reiter fortlaufend (Reiter 0 ab Zeile 4). Workflow beim Ablegen wird nicht uebernommen. Der Maskentext (Reiternamen, z. B. 'Basis||||') kommt 1:1 vom Vorbild bzw. aus maskentext; die Vorschau zeigt Vorbild und neu, nach dem Anlegen wird er zurueckgelesen und bei Abweichung nachgezogen. Weitere Felder danach mit elo_mask_fields.",
   { name: { type: "string", description: "Name der neuen Maske" },
     vorbild: { type: "string", description: "Maske, die kopiert wird (Name oder ID)" },
     art: { type: "string", enum: ["dokument", "ordner", "suche"], description: "Standard: wie das Vorbild" },
@@ -676,6 +716,8 @@ tool("elo_mask_create",
     felder: { type: "array", items: { type: "string" }, description: "Nur diese Feldgruppen uebernehmen (Reihenfolge wie im Vorbild). Standard: alle" },
     namen: { type: "object", additionalProperties: { type: "string" }, description: "Andere Anzeigenamen als im Vorbild, Feldgruppe -> Name (ohne Klammern)" },
     ohneFelder: { type: "boolean", description: "Keine Felder des Vorbilds uebernehmen, nur Rechte, Art und Reiter. Felder danach mit elo_mask_fields" },
+    maskentext: { type: "string", description: "Optional: Maskentext genau so setzen, z. B. 'Basis||||' wie die Maske im anderen Archiv (statt reiter)" },
+    klammernErlaubt: { type: "boolean", description: "Klammern in Anzeigenamen erlauben (nur Hinweis statt Fehler). Nur fuer Masken, die nicht in ACTIWARE BLP ueber [NDF.<Name>] genutzt werden" },
     token: P_TOKEN },
   ["name", "vorbild"], function (a) {
     bauenPruefen();
@@ -688,8 +730,9 @@ tool("elo_mask_create",
       var vorbild = maskeHolen(a.vorbild, false), art = artAus(a, vorbild), plan = aufbauPlan(vorbild, a);
       var vz = alsListe(vorbild.getLines()), rechteVorlage = rechteAus("wie", vz, warn, "");
       var lines = aufbauAnwenden(vz, plan, rechteVorlage, warn);
-      var lp = layoutPruefen(plan.namen, lines, {}, true);
+      var lp = layoutPruefen(plan.namen, lines, {}, true, { klammern: plan.klammern });
       if (lp.fehler.length) fail("Regeln verletzt, nichts angelegt:\n- " + lp.fehler.join("\n- ") + "\n(Anzeigenamen mit namen aendern, Felder mit felder auswaehlen.)");
+      if (plan.text !== S(vorbild.getText())) warn.push("Maskentext weicht vom Vorbild ab: Vorbild '" + S(vorbild.getText()) + "', neu '" + plan.text + "'.");
       for (var i = 0; i < lp.hinweise.length; i++) warn.push(lp.hinweise[i]);
       var d = vorbild.getDetails();
       if (d.getEncryptionSet()) warn.push("Vorbild verschluesselt mit Schluesselkreis " + d.getEncryptionSet() + " - die neue Maske ebenso.");
@@ -700,6 +743,7 @@ tool("elo_mask_create",
       for (var k = 0; k < lines.length; k++) { var f = feldInfo(lines[k], plan.namen, k); delete f.id; felder.push(f); }
       return { vorschau: { aktion: "Maske anlegen", name: name, art: art + (art !== "suche" && a.suchmaske !== false ? " + Suchmaske" : ""),
                            vorbild: S(vorbild.getName()) + " [" + S(vorbild.getId()) + "]", reiter: reiterUebersicht(plan.namen),
+                           maskentext: { vorbild: S(vorbild.getText()), neu: plan.text },
                            nutzbarFuer: aclListe(vorbild.getAclItems()), dokumentRechteVorgabe: aclListe(vorbild.getDocAclItems()), felder: felder },
                warnungen: warn, fp: "neu|" + name + "|" + fpMaske(vorbild), vorbildId: S(vorbild.getId()), name: name, art: art, plan: plan };
     }, function (p) {
@@ -709,7 +753,7 @@ tool("elo_mask_create",
       if (quelle === vz) for (var q = 0; q < vz.length; q++) vz[q].setMaskId(m.getId());
       var lines = aufbauAnwenden(quelle, p.plan, rechteAus("wie", vz, warn, ""), warn);
       m.setName(p.name);
-      m.setText(reiterText(p.plan.namen));
+      m.setText(p.plan.text);
       m.setLines(jarr("DocMaskLine", lines));
       artSetzen(m, p.art, a.suchmaske);
       m.setFlowId(-1); m.setFlowId2(-1);
@@ -717,8 +761,14 @@ tool("elo_mask_create",
       for (var j = 0; j < lines.length; j++) soll.sig.push(zeilenSig(lines[j]));
       var id = S(ELO.ix().checkinDocMask(m, DMC.mbAll, IXC.LockC.NO));
       cachesLeeren();
-      var ist = maskeHolen(id, false), ab = rueckVergleich(soll, ist);
+      var ist = maskeHolen(id, false), nachgezogen;
+      /* Ein Indexserver hat beim Anlegen leere Reiter-Eintraege abgeschnitten ("Basis||||" -> "Basis"). Dann den Text einmal
+         an der gespeicherten Maske nachziehen (wie elo_mask_tabs), damit er 1:1 dem Vorbild bzw. der Vorgabe entspricht. */
+      if (S(ist.getText()) !== soll.text) nachgezogen = maskentextNachziehen(id, S(ist.getText()), soll.text);
+      if (nachgezogen) ist = maskeHolen(id, false);
+      var ab = rueckVergleich(soll, ist);
       return { maskeId: id, name: S(ist.getName()), guid: S(ist.getGuid()), art: maskenArt(ist), felder: ist.getLines().length, reiter: reiterUebersicht(reiterNamen(ist.getText())),
+               maskentext: S(ist.getText()), maskentextNachgezogen: nachgezogen,
                rueckgelesen: ab.length ? "ABWEICHUNGEN" : "ok, alle Zeilen wie geplant", abweichungen: ab.length ? ab : undefined,
                sicherungNachher: sichereMaske(ist, "-angelegt"), hinweis: "Im ELO Client erst nach Neuanmeldung sichtbar." };
     });
@@ -730,7 +780,7 @@ tool("elo_mask_fields",
     felder: { type: "array", description: "Felder, je Eintrag key (Feldgruppe) plus die Angaben, die gesetzt werden",
               items: { type: "object", additionalProperties: false, required: ["key"],
                        properties: { key: { type: "string", description: "Feldgruppe, z. B. KUENDFRIST" },
-                                     name: { type: "string", description: "Anzeigename, ohne Klammern; Pflicht bei neuen Feldern" },
+                                     name: { type: "string", description: "Anzeigename, ohne Klammern (ausser mit klammernErlaubt); Pflicht bei neuen Feldern" },
                                      typ: { type: "string", description: "text (Standard), datum, zahl, ganzzahl, betrag (2 Nachkommastellen), benutzer oder ELO-Typnummer" },
                                      reiter: P_REITER,
                                      nach: { type: "string", description: "Nur neue Felder: direkt unter diesem Feld anzeigen (gleicher Reiter)" },
@@ -739,6 +789,7 @@ tool("elo_mask_fields",
                                      nurListe: { type: "boolean", description: "Nur Werte aus der Stichwortliste" },
                                      pflicht: { type: "boolean" },
                                      rechte: P_RECHTE } } },
+    klammernErlaubt: { type: "boolean", description: "Klammern im Anzeigenamen erlauben (Warnung statt Fehler). Nur fuer Masken, die nicht in ACTIWARE BLP ueber [NDF.<Name>] genutzt werden" },
     token: P_TOKEN },
   ["maske", "felder"], function (a) {
     bauenPruefen();
@@ -790,9 +841,27 @@ function kwId(v) {
   return id;
 }
 
-/* Steuerzeichen und Nicht-ASCII in IDs als \uXXXX zeigen (die IDs enthalten ein Trennzeichen nach der Listen-ID). */
+/* IDs zum Anzeigen: das Absatzzeichen bleibt als echtes Zeichen (frueher als Text "\u00b6" gezeigt - das sah aus, als stuende
+   der Text in der ID). Nur Steuerzeichen werden als <U+XXXX> gezeigt. Steht wirklich der Text \u00b6 in einer ID, zeigt kwIdText das. */
 function kwIdLesbar(id) {
-  return S(id).replace(/[^\x20-\x7e]/g, function (c) { return "\\u" + ("000" + c.charCodeAt(0).toString(16)).slice(-4); });
+  return S(id).replace(/[\x00-\x1f\x7f]/g, function (c) { return "<U+" + ("000" + c.charCodeAt(0).toString(16).toUpperCase()).slice(-4) + ">"; });
+}
+var KW_TEXT_STATT_ZEICHEN = "\\u00b6";   /* sechs Zeichen Backslash-u-0-0-b-6, wie manche Skripte sie faelschlich schreiben */
+function kwIdText(id) { return S(id).indexOf(KW_TEXT_STATT_ZEICHEN) >= 0; }
+function kwTextIds(list, out) {
+  out = out || [];
+  for (var i = 0; list && i < list.length; i++) { if (kwIdText(list[i].getId())) out.push(kwIdLesbar(list[i].getId())); kwTextIds(list[i].getChildren(), out); }
+  return out;
+}
+/* Praefix fuer neue Eintraege einer Ebene: wie die vorhandenen (ID ohne die letzten zwei Buchstaben), sonst der Standard. */
+function kwPraefix(vorhanden, standard) {
+  var p = null;
+  for (var i = 0; i < vorhanden.length; i++) {
+    var id = S(vorhanden[i].getId()), q = id.substring(0, id.length - 2);
+    if (!/[A-Z]{2}$/.test(id)) return standard;
+    if (p === null) p = q; else if (p !== q) return standard;
+  }
+  return p === null ? standard : p;
 }
 
 /* Eintraege der Liste ohne Wurzeleintrag. */
@@ -820,7 +889,11 @@ function kwBeschreiben(kl, roh) {
   var ke = kwEintraege(kl);
   var res = { id: S(kl.getId()), guid: S(kl.getGuid()), anzeigename: S(kl.getDisplayName()) || undefined, paket: S(kl.getPackageName()) || undefined,
               eintraege: kwBaum(ke.liste, roh) };
-  if (roh) { res.wurzel = ke.wurzel ? { id: kwIdLesbar(ke.wurzel.getId()), text: S(ke.wurzel.getText()) } : null; res.tstamp = S(kl.getTStamp()); }
+  if (roh) {
+    res.wurzel = ke.wurzel ? { id: kwIdLesbar(ke.wurzel.getId()), text: S(ke.wurzel.getText()) } : null; res.tstamp = S(kl.getTStamp());
+    var tx = kwTextIds(kl.getChildren());
+    res.idTrenner = tx.length ? "ACHTUNG: " + tx.length + " ID(s) enthalten den Text \\u00b6 statt des Absatzzeichens, z. B. " + tx[0] : "Absatzzeichen (U+00B6), wie ELO es erwartet";
+  }
   if (kl.getLockId() >= 0 && S(kl.getUserName())) res.gesperrtVon = S(kl.getUserName());
   return res;
 }
@@ -882,11 +955,13 @@ function kwEbene(praefix, alt, soll, modus, pfad, bericht) {
     if (!k) {
       k = kwNeuerKnoten(kwFreieId(praefix, alt.concat(out)), s.text);
       bericht.hinzu.push(p);
+      if (bericht.ids) bericht.ids.push(p + " = " + kwIdLesbar(k.getId()));
       out.push(k);
     } else if (modus === "ersetzen") out.push(k);
     benutzt[s.text] = true;
     if (s.eintraege) {
-      k.setChildren(jarr("Keyword", kwEbene(S(k.getId()), alsListe(k.getChildren()), s.eintraege, modus, p, bericht)));
+      var kids = alsListe(k.getChildren());
+      k.setChildren(jarr("Keyword", kwEbene(kwPraefix(kids, S(k.getId())), kids, s.eintraege, modus, p, bericht)));
     } else if (modus === "ersetzen" && k.getChildren() && k.getChildren().length) {
       var weg = kwFlach(kwBaum(k.getChildren(), false), p);
       for (var w = 0; w < weg.length; w++) bericht.weg.push(weg[w]);
@@ -916,8 +991,11 @@ function kwPlan(a) {
   if (id !== trim(a.liste)) warn.push("Listen-ID in Grossbuchstaben wie die Feldgruppe: " + id + ".");
   var altName = S(kl.getDisplayName()), altPaket = S(kl.getPackageName()), tstamp = S(kl.getTStamp());
   var gesperrt = !neu && kl.getLockId() >= 0 && S(kl.getUserName()) ? S(kl.getUserName()) : "";
-  var ke = kwEintraege(kl), bisher = kwBaum(ke.liste, false), bericht = { hinzu: [], weg: [] };
-  var praefix = ke.wurzel ? S(ke.wurzel.getId()) : id + KW_TRENNER;
+  var ke = kwEintraege(kl), bisher = kwBaum(ke.liste, false), bericht = { hinzu: [], ids: [], weg: [] };
+  var praefix = kwPraefix(ke.liste, ke.wurzel ? S(ke.wurzel.getId()) : id + KW_TRENNER);
+  var textIds = kwTextIds(ke.liste);
+  if (textIds.length) warn.push("Die Liste hat " + textIds.length + " ID(s) mit dem Text \\u00b6 statt des Absatzzeichens (z. B. " + textIds[0] + "), vermutlich von einem Skript angelegt. " +
+                                "Neue Eintraege bekommen dieselbe Form wie die vorhandenen, damit die Liste einheitlich bleibt.");
   var kinder = kwEbene(praefix, ke.liste, soll, modus, "", bericht);
   if (ke.wurzel) ke.wurzel.setChildren(jarr("Keyword", kinder)); else kl.setChildren(jarr("Keyword", kinder));
   var meta = false;
@@ -941,7 +1019,7 @@ function sichereKwListe(id, suffix) {
 }
 
 tool("elo_keywords",
-  "Liest eine Stichwortliste (ID = Feldgruppe, z. B. AW_SIGN_STATUS): Anzeigename, Paket, Eintraege als Baum (text, nichtWaehlbar = nur Gruppe, eintraege = Unterliste). Ein Wurzeleintrag 'Stichwoerter fuer Feldgruppe ...' wird weggelassen. roh zeigt zusaetzlich die IDs.",
+  "Liest eine Stichwortliste (ID = Feldgruppe, z. B. AW_SIGN_STATUS): Anzeigename, Paket, Eintraege als Baum (text, nichtWaehlbar = nur Gruppe, eintraege = Unterliste). Ein Wurzeleintrag 'Stichwoerter fuer Feldgruppe ...' wird weggelassen. roh zeigt zusaetzlich die IDs (<Liste>\u00b6.AA mit echtem Absatzzeichen) und prueft, ob eine ID faelschlich den Text \\u00b6 enthaelt.",
   { liste: { type: "string", description: "ID der Stichwortliste, meist die Feldgruppe, z. B. AW_SIGN_STATUS" },
     roh: { type: "boolean", description: "Auch interne IDs, Wurzeleintrag und Zeitstempel zeigen" } },
   ["liste"], function (a) {
@@ -971,7 +1049,7 @@ tool("elo_keywords_set",
       var p = kwPlan(a);
       return { vorschau: { aktion: p.neu ? "Stichwortliste anlegen" : "Stichwortliste aendern (" + (trim(a.modus) || "ergaenzen") + ")", liste: p.id,
                            anzeigename: a.anzeigename !== undefined ? trim(a.anzeigename) : undefined, paket: a.paket !== undefined ? trim(a.paket) : undefined,
-                           bisher: p.neu ? "neu" : kwFlach(p.bisher), hinzu: p.bericht.hinzu, weg: p.bericht.weg, nachher: kwFlach(p.nachher) },
+                           bisher: p.neu ? "neu" : kwFlach(p.bisher), hinzu: p.bericht.hinzu, neueIds: p.bericht.ids, weg: p.bericht.weg, nachher: kwFlach(p.nachher) },
                warnungen: p.warn, fp: p.fp };
     }, function () {
       var p = kwPlan(a), sicherung = p.neu ? undefined : sichereKwListe(p.id, "-vorher");

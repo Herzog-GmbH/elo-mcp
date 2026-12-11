@@ -49,6 +49,8 @@ if (Schalter "ELO_MCPB_BAUEN")     { $p.Bauen = $true }
 if (Schalter "ELO_MCPB_ELOAUTH")   { $p.EloAuth = $true }
 $v = Wert "ELO_MCPB_ELOAUTH_PROVIDER";  if ($v) { $p.EloAuthProvider = $v }
 $v = Wert "ELO_MCPB_ELOAUTH_CLIENT_ID"; if ($v) { $p.EloAuthClientId = $v }
+$v = Wert "ELO_MCPB_IX_LOG";            if ($v) { $p.IxLog = $v }
+$v = Pfad "ELO_MCPB_IX_LOG_KEY" "SSH-Schluessel fuer das IX-Log" "Leaf"; if ($v) { $p.IxLogKey = $v }
 
 # Zweites Archiv nur mit IX-URL; die uebrigen Felder dafuer bleiben sonst unbeachtet.
 $v = Wert "ELO_MCPB_IX_URL2"
@@ -61,12 +63,13 @@ if ($v) {
   if (Schalter "ELO_MCPB_SCHREIBEN2") { $p.Schreiben2 = $true }
   if (Schalter "ELO_MCPB_BAUEN2")     { $p.Bauen2 = $true }
   if (Schalter "ELO_MCPB_ELOAUTH2")   { $p.EloAuth2 = $true }
+  $v = Wert "ELO_MCPB_IX_LOG2"; if ($v) { $p.IxLog2 = $v }
 }
 
 # Nicht an Java weiterreichen; elo-mcp.ps1 setzt seine eigenen Variablen.
 foreach ($n in "IX_URL", "CREDENTIAL_FILE", "CLIENT_DIR", "ARCHIV", "SCHREIBEN", "BAUEN",
                "ELOAUTH", "ELOAUTH_PROVIDER", "ELOAUTH_CLIENT_ID",
-               "NAME", "IX_URL2", "NAME2", "CREDENTIAL_FILE2", "ARCHIV2", "SCHREIBEN2", "BAUEN2", "ELOAUTH2") {
+               "NAME", "IX_URL2", "NAME2", "CREDENTIAL_FILE2", "ARCHIV2", "SCHREIBEN2", "BAUEN2", "ELOAUTH2", "IX_LOG", "IX_LOG2", "IX_LOG_KEY") {
   Remove-Item "env:ELO_MCPB_$n" -ErrorAction SilentlyContinue
 }
 

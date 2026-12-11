@@ -22,6 +22,11 @@ var WFC = IXC.WFNodeC;
 var FUNC_ICON = "(B7E96A85-0C63-B6AD-42E5-BA9F0018F01F)";
 var PERSON_ICON = "(E10E1000-E100-E100-E100-E10E10E10EE2)";
 
+/* Parameter fuer verkettete Quellen (elo_script_update hier, elo_script_compare in elo-mcp-skripte.js). */
+var P_QUELLEN = { type: "array", items: { type: "string" }, description: "Lokale Dateien (absolute Pfade) in der Reihenfolge, in der sie verkettet eingespielt werden, z. B. die QUELLEN eines Einspielskripts" };
+var P_QUELLENLISTE = { type: "string", description: "Alternativ: Einspielskript mit 'QUELLEN = [...]' (z. B. tools\\<thema>\\ix-einspielen.js) oder Textdatei mit einem Pfad je Zeile; relative Pfade ab dem Ordner der Datei bzw. dessen Elternordner" };
+var P_TRENNER = { type: "string", description: "Was nach jeder Quelldatei angehaengt wird, Standard \"\\n\" (wie die Einspielskripte); \"\" = nur aneinanderhaengen" };
+
 function bauenPruefen() {
   if (!BAUEN_ERLAUBT) fail("Bauen" + freischaltHinweis(3));
 }
@@ -455,6 +460,20 @@ function inhaltLesen(a) {
   return S(a.inhalt);
 }
 
+function textBytes(text, charset, bom) {
+  var b = new java.lang.String(text).getBytes(charset);
+  if (!bom) return b;
+  var out = new java.io.ByteArrayOutputStream(); out.write(0xEF); out.write(0xBB); out.write(0xBF); out.write(b, 0, b.length);
+  return out.toByteArray();
+}
+
+function tempBytes(bytes, ext) {
+  var f = java.io.File.createTempFile("elo-mcp-", "." + (ext || "txt"));
+  f.deleteOnExit();
+  java.nio.file.Files.write(f.toPath(), bytes);
+  return f;
+}
+
 function tempDatei(text, charset, bom, ext) {
   var f = java.io.File.createTempFile("elo-mcp-", "." + (ext || "txt"));
   f.deleteOnExit();
@@ -470,32 +489,44 @@ function unterAdministration(s) {
 }
 
 tool("elo_script_update",
-  "Neue Version eines Skript-, Regel- oder Formulardokuments unter Administration (zweistufig). Prueft vorher: ELOas-Regeln (XML + alle Skriptteile kompilieren), JavaScript (Syntax), IX-Skripte (Includes, @include nur in Kopfzeilen, nur ASCII), JSON. Zeigt die Aenderung als Zeilenvergleich. Neu laden bleibt Handarbeit. Nur mit -Bauen.",
+  "Neue Version eines Skript-, Regel- oder Formulardokuments unter Administration (zweistufig). Inhalt aus inhalt, datei oder mehreren lokalen Quellen in fester Reihenfolge (quellen/quellenListe, verkettet wie ein Einspielskript; hochgeladen werden genau diese Bytes). " +
+  "Prueft vorher: ELOas-Regeln (XML + alle Skriptteile kompilieren), JavaScript (Syntax), IX-Skripte (Includes, @include nur in Kopfzeilen, nur ASCII), JSON. Die Vorschau zeigt den Zeilenvergleich (Bloecke wie diff -u) und die MD5 vorher/nachher; " +
+  "erwartetMd5 schuetzt davor, einen anderen als den erwarteten Archiv-Stand zu ueberschreiben. Das Ergebnis nennt die neue Versions-ID und die MD5 laut ELO. Neu laden: elo_ix_reload bzw. elo_form_reload. Nur mit -Bauen.",
   { objekt: P_OBJ, inhalt: { type: "string", description: "Neuer vollstaendiger Inhalt (Text)" },
     datei: { type: "string", description: "Alternativ: lokale Datei mit dem neuen Inhalt" },
+    quellen: P_QUELLEN, quellenListe: P_QUELLENLISTE, trenner: P_TRENNER,
+    erwartetMd5: { type: "string", description: "Optional: MD5 der aktuellen Archiv-Version, wie elo_script_compare sie zeigt. Weicht der Stand ab (jemand hat dazwischen eingespielt), wird abgelehnt" },
     kommentar: { type: "string", description: "Versionskommentar, Pflicht, max. 64 Zeichen" }, token: P_TOKEN },
   ["objekt", "kommentar"], function (a) {
     bauenPruefen();
     return zweiSchritte("elo_script_update", a, function () {
-      var v = versionsOf(a.objekt), s = v.sord, akt = null;
-      if (isFolder(s)) fail("Ordner, kein Dokument.");
+      var st = skriptStand(a.objekt), s = st.sord, akt = st.akt;
       var pfad = unterAdministration(s) + "/" + S(s.getName());
       var kommentar = trim(a.kommentar); if (!kommentar) fail("kommentar ist Pflicht."); if (kommentar.length > 64) fail("Versionskommentar hoechstens 64 Zeichen.");
       if (S(s.getLockName())) fail("Dokument ist gesperrt von " + S(s.getLockName()) + ".");
-      for (var i = 0; i < v.docs.length; i++) if (v.docs[i].isWorkVersion()) akt = v.docs[i];
-      if (!akt) fail("Keine aktuelle Version.");
-      var altBytes = readAll(ELO.connect().download(akt.getUrl(), 0, -1), LIMIT.dateiBytes), alt = dekodiere(altBytes);
-      var neu = inhaltLesen(a);
-      if (neu === alt.text) fail("Inhalt ist identisch mit der aktuellen Version.");
+      if (trim(a.erwartetMd5) && trim(a.erwartetMd5).toUpperCase() !== st.md5)
+        fail("Archiv-Stand ist nicht der erwartete: MD5 jetzt " + st.md5 + ", erwartet " + trim(a.erwartetMd5).toUpperCase() + " (Version " + S(akt.getId()) + " vom " + S(akt.getCreateDateIso()) + " von " + S(akt.getOwnerName()) + "). Neu vergleichen (elo_script_compare).");
+      var q = quellenLesen(a), neu, bytes = null;
+      if (q) { if (a.inhalt !== undefined || a.datei) fail("Entweder inhalt, datei oder quellen/quellenListe."); neu = q.text; bytes = q.bytes; }
+      else neu = inhaltLesen(a);
+      if (bytes ? md5Hex(bytes) === st.md5 : neu === st.text) fail("Inhalt ist identisch mit der aktuellen Version (MD5 " + st.md5 + ").");
       var chk = pruefeSkript(neu, akt.getExt(), pfad);
       if (chk.fehler.length) fail(chk.art + " fehlerhaft, nichts hochgeladen:\n- " + chk.fehler.join("\n- "));
       var warn = chk.warn.slice(), na = nachArbeit(pfad); if (na) warn.push("Danach: " + na);
-      if (alt.charset !== "UTF-8") warn.push("Bisherige Version ist " + alt.charset + " - neue wird ebenso gespeichert.");
+      if (!bytes && st.charset !== "UTF-8") warn.push("Bisherige Version ist " + st.charset + " - neue wird ebenso gespeichert.");
+      if (bytes && dekodiere(bytes).charset !== "UTF-8") warn.push("Quellen sind kein gueltiges UTF-8 - hochgeladen werden die Bytes wie sie sind.");
+      if (!trim(a.erwartetMd5)) warn.push("Ohne erwartetMd5: Es gilt der Stand dieser Vorschau (MD5 " + st.md5 + "). Liegt das Archiv bewusst hinter dem Test, nur einen Einzelpatch auf diesen Stand einspielen, nicht die lokalen Quellen.");
+      if (!testArchiv()) warn.unshift("ACHTUNG: Archiv '" + (ARCHIV_NAME || "ohne Namen") + "' ist kein Testarchiv (Produktiv).");
+      var md5Neu = bytes ? md5Hex(bytes) : md5Hex(textBytes(neu, st.charset, st.bom));
       return { vorschau: { aktion: "Skript/Regel/Formular aktualisieren", objekt: S(s.getName()) + " [" + S(s.getId()) + "]", pfad: pfad, art: chk.art,
-                           kommentar: kommentar, aenderung: zeilenDiff(alt.text, neu) },
-               warnungen: warn, fp: fingerprintSord(s) + "|" + S(akt.getId()) + "|" + S(akt.getMd5()), sord: s, akt: akt, neu: neu, alt: alt, kommentar: kommentar };
+                           kommentar: kommentar, quelle: q ? (q.dateien.length + " Datei(en): " + q.dateien.map(function (d) { return d.pfad; }).join(", ")) : (a.datei ? S(a.datei) : "inhalt"),
+                           bisher: { versionId: S(akt.getId()), angelegt: S(akt.getCreateDateIso()), md5: st.md5, bytes: st.bytes.length },
+                           neu: { md5: md5Neu, bytes: bytes ? bytes.length : textBytes(neu, st.charset, st.bom).length },
+                           aenderung: zeilenVergleich(st.text, neu) },
+               warnungen: warn, fp: fingerprintSord(s) + "|" + S(akt.getId()) + "|" + st.md5, sord: s, akt: akt, neu: neu, bytes: bytes, alt: st, kommentar: kommentar, md5Neu: md5Neu };
     }, function (p) {
-      var id = S(p.sord.getId()), f = tempDatei(p.neu, p.alt.charset, p.alt.bom, S(p.akt.getExt()));
+      var id = S(p.sord.getId()), f = p.bytes ? tempBytes(p.bytes, S(p.akt.getExt())) : tempDatei(p.neu, p.alt.charset, p.alt.bom, S(p.akt.getExt()));
+      var neueId;
       try {
         var ed = ELO.ix().checkoutDoc(id, null, IXC.EditInfoC.mbAll, IXC.LockC.YES);
         try {
@@ -505,9 +536,16 @@ tool("elo_script_update",
           doc = ELO.ix().checkinDocBegin(doc);
           doc.getDocs()[0].setUploadResult(ELO.connect().upload(doc.getDocs()[0].getUrl(), f));
           doc = ELO.ix().checkinDocEnd(ed.getSord(), IXC.SordC.mbAll, doc, IXC.LockC.YES);
-          return { id: id, name: S(p.sord.getName()), neueVersionId: S(doc.getDocs()[0].getId()), vorherigeVersionId: S(p.akt.getId()), danach: nachArbeit(pathOf(p.sord)) };
+          neueId = S(doc.getDocs()[0].getId());
         } catch (e) { unlockSord(id); throw e; }
       } finally { f["delete"](); }
+      /* Zuruecklesen: aktuelle Version und ihre MD5 laut ELO gegen die hochgeladenen Bytes. */
+      var v = versionsOf(id), akt = null;
+      for (var i = 0; i < v.docs.length; i++) if (v.docs[i].isWorkVersion()) akt = v.docs[i];
+      var md5Elo = akt ? S(akt.getMd5()).toUpperCase() : "";
+      return { id: id, name: S(p.sord.getName()), neueVersionId: akt ? S(akt.getId()) : neueId, vorherigeVersionId: S(p.akt.getId()),
+               md5: md5Elo, md5Erwartet: p.md5Neu, rueckgelesen: md5Elo === p.md5Neu ? "ok, MD5 wie hochgeladen" : "ABWEICHUNG: MD5 laut ELO " + md5Elo + ", hochgeladen " + p.md5Neu,
+               danach: nachArbeit(pathOf(p.sord)) };
     });
   }, 3);
 
