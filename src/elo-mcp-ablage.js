@@ -519,3 +519,95 @@ tool("elo_restore",
       return { wiederhergestellt: ok.length, ids: ok, mitElternordner: mit.length ? mit : undefined, fehler: fehler.length ? fehler : undefined };
     });
   }, 3);
+
+/* Stufe 3 plus feste Konto-ID, festes Ziel und direktes Exportrecht. Kein Exportpfad im Aufruf. */
+function exportKonfig() {
+  return { uid:trim(java.lang.System.getenv("ELO_MCP_EXPORT_UID")), ziel:S(java.lang.System.getenv("ELO_MCP_EXPORT_DIR")) };
+}
+function exportFreigabe() {
+  var cfg=exportKonfig(), uid=cfg.uid, ziel=cfg.ziel;
+  if (!/^[1-9]\d*$/.test(uid) || !/^[a-zA-Z]:[\\/]/.test(ziel)) fail("Originalexport fuer dieses Archiv nicht eingerichtet.");
+  var user=ELO.connect().getLoginResult().getUser();
+  if (S(user.getId())!==uid) fail("Konto nicht fuer Originalexport freigegeben.");
+  var direkt=ELO.ix().checkoutUser(uid,IXC.CheckoutUsersC.BY_IDS_RAW,IXC.LockC.NO);
+  if (S(direkt.getId())!==uid || !(direkt.getFlags() & IXC.AccessC.FLAG_EXPORT)) fail("Direktes Exportrecht fehlt.");
+  var pfad=new java.io.File(ziel).toPath().toAbsolutePath().normalize();
+  if (!java.nio.file.Files.isDirectory(pfad) || !pfad.equals(pfad.toRealPath())) fail("Exportziel nicht vorhanden oder umgeleitet.");
+  return { uid:uid, ziel:S(pfad.toString()) };
+}
+
+function exportName(id,version,name,ext) {
+  if (!/^(pdf|tif|tiff|jpg|jpeg|png|txt|docx|xlsx|pptx)$/.test(ext)) fail("Dateityp nicht fuer Originalexport zugelassen.");
+  var titel=trim(name).replace(/[\x00-\x1f<>:"/\\|?*\u202a-\u202e\u2066-\u2069]/g,"_").substring(0,70).replace(/[\ud800-\udbff]$/,"").replace(/[. ]+$/,"");
+  return pruefId(id)+"-"+pruefId(version)+"-"+(titel || "Dokument")+"."+ext;
+}
+
+function exportDokument(id,ordner) {
+  var v=dokumentVersion({objekt:id}), s=v.sord, d=v.doc, md5=S(d.getMd5()).toUpperCase(), groesse=Number(d.getSize());
+  if (s.isDeleted() || S(s.getParentId())!==ordner || S(s.getDoc())!==S(d.getId()) || !(s.getAccess() & IXC.AccessC.LUR_READ) ||
+      d.getEncryptionSet() || !trim(d.getUrl()) || !/^[A-F0-9]{32}$/.test(md5) || !(groesse>0 && groesse<=LIMIT.dateiBytes))
+    fail("Dokument nicht eindeutig lesbar, geloescht, verschoben, verschluesselt, zu gross oder ohne Pruefsumme.");
+  return { doc:d, meta:{ id:id, ordner:ordner, version:S(d.getId()), md5:md5, bytes:groesse,
+    datei:exportName(id,S(d.getId()),s.getName(),S(d.getExt()).toLowerCase()) } };
+}
+
+function exportPlan(a) {
+  var freigabe=exportFreigabe(), gesamt=0, liste=[], ordner=[], ids=a.ordner;
+  if (!(ids instanceof Array) || ids.length<1 || ids.length>3) fail("1 bis 3 explizite Ordner-IDs angeben.");
+  ids.forEach(function (id,i) {
+    if (ids.indexOf(pruefId(id))!==i || id==="1" || ordnerPruefen(id).isDeleted()) fail("Keine Wurzel, doppelten oder geloeschten Ordner.");
+    var fi=new IXC.FindInfo(), fc=new IXC.FindChildren(), fo=new IXC.FindOptions();
+    fc.setParentId(id); fc.setEndLevel(1); fi.setFindChildren(fc); fo.setInclDeleted(true); fi.setFindOptions(fo);
+    var r=findSords(fi,50,IXC.SordC.mbAll), z={id:id,dokumente:0,geloescht:0,uebersprungen:0};
+    if (r.mehr || r.zeitlimit || r.trefferlimit) fail("Ordner nicht vollstaendig lesbar (maximal 50 direkte Eintraege).");
+    r.sords.forEach(function(s) {
+      if (s.isDeleted()) { z.geloescht++; return; }
+      if (isFolder(s) || S(s.getParentId())!==id) { z.uebersprungen++; return; }
+      if (liste.length>=20) fail("Maximal 20 Dokumente.");
+      warte(150);
+      var d=exportDokument(pruefId(S(s.getId())),id);
+      gesamt+=d.meta.bytes;
+      if (gesamt>50*1024*1024) fail("Maximal 50 MiB insgesamt.");
+      liste.push(d.meta); z.dokumente++;
+    });
+    ordner.push(z);
+  });
+  if (!liste.length) fail("Keine exportierbaren Dokumente.");
+  liste.sort(function(x,y){return Number(x.id)-Number(y.id);});
+  var vor={ kontoId:freigabe.uid, ziel:freigabe.ziel, ordner:ordner, dateien:liste, bytes:gesamt };
+  return { fp:JSON.stringify(vor), vorschau:vor, warnungen:["Lokale Kopien ausserhalb des Archivs. Freigabe und Ziel pruefen. Keine Unterordner oder Verweise."] };
+}
+
+function exportSchreiben(p) {
+  var vor=p.vorschau, ordner=null, daten=[], dateien=[], F=java.nio.file.Files;
+  for (var i=0;i<vor.dateien.length;i++) {
+    var meta=vor.dateien[i], aktuell=exportDokument(meta.id,meta.ordner);
+    if (JSON.stringify(aktuell.meta)!==JSON.stringify(meta)) fail("Arbeitsversion oder Ablage geaendert.");
+    var bytes;
+    try { bytes=readAll(ELO.connect().download(aktuell.doc.getUrl(),0,-1),LIMIT.dateiBytes); }
+    catch (e) { fail("Original nicht ladbar."); }
+    if (bytes.length!==meta.bytes || md5Hex(bytes)!==meta.md5) fail("Pruefsumme oder Groesse abweichend.");
+    daten.push(bytes);
+    if (i+1<vor.dateien.length) warte(200);
+  }
+  if (exportPlan({ordner:vor.ordner.map(function(o){return o.id;})}).fp!==p.fp) fail("Berechtigung, Version oder Ordnerinhalt geaendert.");
+  try {
+    ordner=F.createTempDirectory(new java.io.File(vor.ziel).toPath(),"export-");
+    for (var j=0;j<daten.length;j++) {
+      var m=vor.dateien[j], datei=ordner.resolve(m.datei);
+      F.write(datei,daten[j],java.nio.file.StandardOpenOption.CREATE_NEW);
+      var digest=java.security.MessageDigest.getInstance("SHA-256"), sha=digest.digest(daten[j]);
+      if (!java.util.Arrays.equals(sha,digest.digest(F.readAllBytes(datei)))) fail("Ruecklesefehler.");
+      dateien.push({ ordner:m.ordner, datei:m.datei, sha256:S(java.util.HexFormat.of().formatHex(sha)) });
+    }
+  } catch (e) {
+    return { vollstaendig:false, ziel:ordner ? S(ordner) : undefined, anzahl:dateien.length, geprueft:dateien,
+      hinweis:"Lokale Ausgabe unvollstaendig. Teilkopien kontrollieren. Keine Wiederholung." };
+  }
+  return { vollstaendig:true, ziel:S(ordner), anzahl:dateien.length, geprueft:dateien };
+}
+
+tool("elo_export_originals","Freigegebene Originale zweistufig in ein festes lokales Ziel kopieren. Nur mit -Bauen, separat eingerichtetem Konto und direktem Exportrecht. Keine Verweise oder geloeschten Objekte.",
+  { ordner:{type:"array",minItems:1,maxItems:3,items:{type:"string"}}, token:P_TOKEN }, ["ordner"], function(a) {
+    return zweiSchritte("elo_export_originals",a,exportPlan,exportSchreiben);
+  },3);

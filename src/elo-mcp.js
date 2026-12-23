@@ -17,7 +17,7 @@
  */
 
 var IXC = Packages.de.elo.ix.client;
-var SERVER_NAME = "elo", SERVER_VERSION = "0.19.0";
+var SERVER_NAME = "elo", SERVER_VERSION = "0.22.0";
 var LIMIT = { suche: 50, liste: 300, aufgaben: 50, workflows: 20, aktiveKnoten: 5, textZeichen: 50000, dateiBytes: 20 * 1024 * 1024, blaettern: 5000, mapSpalten: 10, mapZeichen: 500, zaehlen: 5000, zaehlSeite: 200, zaehlPauseMs: 200, gruppen: 300 };
 
 /* ---------- stdio ---------- */
@@ -123,11 +123,27 @@ function sordOf(id) {
   return ELO.ix().checkoutSord(ELO.arcpath(trim(id)), IXC.EditInfoC.mbSord, IXC.LockC.NO).getSord();
 }
 
-/* Versionsliste eines Dokuments, neueste zuerst (docId "-1"). */
-function versionsOf(id) {
-  var ed = ELO.ix().checkoutDoc(ELO.arcpath(trim(id)), "-1", IXC.EditInfoC.mbSordDoc, IXC.LockC.NO);
+/* docId null: Arbeitsversion. "-1": Versionsliste des eigenen Objekts, neueste zuerst. */
+function versionsOf(id, nurAktuelle) {
+  if (!trim(id)) fail("Objekt fehlt (ID, GUID oder Archivpfad).");
+  var ed = ELO.ix().checkoutDoc(ELO.arcpath(trim(id)), nurAktuelle ? null : "-1", IXC.EditInfoC.mbSordDoc, IXC.LockC.NO);
   var docs = (ed.getDocument() && ed.getDocument().getDocs()) ? ed.getDocument().getDocs() : [];
   return { sord: ed.getSord(), docs: docs };
+}
+
+/* Niemals die uebergebene versionId direkt als docId an checkoutDoc geben. */
+function dokumentVersion(a) {
+  if (typeof a.objekt !== "string" && typeof a.objekt !== "number") fail("Ein einzelnes Objekt angeben.");
+  if (a.versionId !== undefined && ((typeof a.versionId !== "string" && typeof a.versionId !== "number") ||
+      !/^[1-9]\d*$/.test(S(a.versionId)))) fail("Eine versionId aus elo_get_versions angeben.");
+  var v = versionsOf(a.objekt, !a.versionId), s = v.sord;
+  if (!s || (/^\d+$/.test(trim(a.objekt)) && Number(s.getId()) !== Number(a.objekt))) fail("IX liefert nicht das angeforderte Objekt.");
+  if (isFolder(s)) fail("Ordner haben keinen Dokumentinhalt.");
+  for (var i = 0; i < v.docs.length; i++) {
+    var d = v.docs[i];
+    if (a.versionId ? S(d.getId()) === S(a.versionId) : d.isWorkVersion()) return { sord: s, doc: d };
+  }
+  fail(a.versionId ? "Version " + a.versionId + " gehoert nicht zu Objekt " + S(s.getId()) + "." : "Keine aktuelle Version gefunden.");
 }
 
 function versionInfo(d) {
@@ -139,9 +155,10 @@ function versionInfo(d) {
 function findSords(fi, max, sordZ) {
   var fr = ELO.ix().findFirstSords(fi, max, sordZ || IXC.SordC.mbAll), out = [];
   try {
-    var arr = fr.getSords();
+    var arr = fr.getSords() || [];
     for (var i = 0; i < arr.length && out.length < max; i++) out.push(arr[i]);
-    return { sords: out, mehr: !!fr.isMoreResults() };
+    return { sords: out, mehr: !!fr.isMoreResults(), zeitlimit: !!(fr.isBreakTimeout && fr.isBreakTimeout()),
+             trefferlimit: !!(fr.isBreakTotalCount && fr.isBreakTotalCount()) };
   } finally { try { ELO.ix().findClose(fr.getSearchId()); } catch (e) {} }
 }
 
@@ -362,7 +379,7 @@ var P_OBJ = { type: "string", description: "Objekt-ID, GUID oder Archivpfad (z. 
 tool("elo_whoami", "Zeigt, mit welchem ELO-Konto und gegen welchen Server dieser MCP-Server arbeitet.", {}, [], function () {
   var conn = ELO.connect(), u = conn.getLoginResult().getUser();
   return { archiv: ARCHIV_NAME || undefined, konto: S(u.getName()), id: S(u.getId()), server: S(java.lang.System.getenv("ELO_IX_URL")),
-           ixVersion: S(conn.getVersion()), mcpVersion: SERVER_VERSION, stufen: stufenText(),
+           ixLogKonfiguriert: !!IXLOG_KONFIG, ixVersion: S(conn.getVersion()), mcpVersion: SERVER_VERSION, stufen: stufenText(),
            schreibenErlaubt: SCHREIBEN_ERLAUBT, bauenErlaubt: BAUEN_ERLAUBT,
            archive: mehrereArchive() ? archivNamen() : undefined };
 });
@@ -372,22 +389,46 @@ tool("elo_search",
   { query: { type: "string", description: "Suchbegriff(e)" },
     ordner: { type: "string", description: "Optional: Ordner (ID, GUID oder Pfad), in dem gesucht wird, inkl. Unterordner" },
     bereich: { type: "array", items: { type: "string", enum: ["titel", "volltext", "index", "zusatztext", "version", "feed"] },
-               description: "Wo gesucht wird, Standard titel+volltext+index" },
+               description: "Standard titel+volltext+index. Nur volltext sucht im iSearch-Volltext. Einzelnes Dokument mit elo_get_fulltext pruefen." },
     max: { type: "integer", description: "Trefferzahl, Standard 20, hoechstens " + LIMIT.suche } },
   ["query"], function (a) {
-    if (!trim(a.query)) fail("query ist leer.");
+    if (typeof a.query !== "string" || !trim(a.query)) fail("query ist leer oder kein Text.");
+    if (/^[*?%\s:]+$/.test(a.query)) fail("query braucht einen Suchbegriff, nicht nur Platzhalter.");
+    if (a.bereich !== undefined && !(a.bereich instanceof Array)) fail("bereich muss eine Liste sein.");
     var C = IXC.esearch.ESearchParamsC, bits = { titel: C.TITLE, volltext: C.FULLTEXT, index: C.INDEX_FIELDS, zusatztext: C.EXTRA_TEXT, version: C.VERSION, feed: C.FEED };
     var b = a.bereich && a.bereich.length ? a.bereich : ["titel", "volltext", "index"], searchIn = 0;
-    for (var i = 0; i < b.length; i++) { if (bits[b[i]] === undefined) fail("Unbekannter Bereich: " + b[i]); searchIn |= bits[b[i]]; }
+    for (var i = 0; i < b.length; i++) {
+      if (typeof b[i] !== "string" || !Object.prototype.hasOwnProperty.call(bits, b[i])) fail("Unbekannter Bereich: " + b[i]);
+      searchIn |= bits[b[i]];
+    }
     var p = new IXC.esearch.ESearchParams(); p.setQuery(trim(a.query)); p.setSearchIn(searchIn);
     var opt = new IXC.esearch.DocumentOptions(), ordner = null;
-    if (a.ordner) { ordner = sordOf(a.ordner); opt.setCurrentFolderId(S(ordner.getId())); }
+    if (a.ordner !== undefined) {
+      if (typeof a.ordner !== "string" && typeof a.ordner !== "number") fail("Einen einzelnen Ordner angeben.");
+      ordner = sordOf(a.ordner);
+      if (!isFolder(ordner)) fail("Kein Ordner: " + S(ordner.getName()));
+      opt.setCurrentFolderId(S(ordner.getId()));
+    }
     var es = new IXC.esearch.FindByESearch(); es.setSearchParams(p); es.setSearchOptions(opt);
     var fi = new IXC.FindInfo(); fi.setFindByESearch(es);
-    var r = findSords(fi, cap(a.max, 20, LIMIT.suche));
+    // Fuer brief() reichen die Grunddaten. Keine Indexfelder oder Versionsobjekte je Treffer.
+    var r = findSords(fi, cap(a.max, 20, LIMIT.suche), IXC.SordC.mbMin);
     var res = [];
     for (var i = 0; i < r.sords.length; i++) res.push(brief(r.sords[i]));
-    return { treffer: res.length, mehrVorhanden: r.mehr, ordner: ordner ? S(ordner.getName()) : "ganzes Archiv", ergebnisse: res };
+    var out = { treffer: res.length, mehrVorhanden: r.mehr, ordner: ordner ? S(ordner.getName()) : "ganzes Archiv",
+                bereich: b, ergebnisse: res };
+    if (ordner) out.ordnerId = S(ordner.getId());
+    if (r.zeitlimit || r.trefferlimit || (!res.length && r.mehr)) {
+      out.unvollstaendig = true;
+      out.hinweis = "iSearch meldet " + (r.zeitlimit ? "ein Zeitlimit" : r.trefferlimit ? "ein Trefferlimit" : "weitere Ergebnisse") + ". Suche enger eingrenzen.";
+    } else if (!res.length && (searchIn & C.FULLTEXT)) {
+      out.hinweis = "Kein Treffer im Suchbereich. Originaltext (elo_get_text) und iSearch-Volltext sind getrennt. " +
+        "Bei bekanntem Dokument elo_get_fulltext pruefen. Nach der Aufnahme Verarbeitung abwarten, dann Ordner, Rechte und einen markanten Begriff im Volltext kontrollieren.";
+      if (/\s/.test(trim(a.query)) && !/["*:()?]/.test(a.query)) {
+        out.hinweis += " Eine ganze Frage kann zu eng sein. Ein praegendes Fachwort im selben Suchbereich einzeln pruefen. Eine Antwort erst am Beleg verifizieren.";
+      }
+    }
+    return out;
   });
 
 /* FindInfo aus maske, felder (Feldgruppe -> Wert, * erlaubt), name und ordner (beliebig tief). */
@@ -396,6 +437,16 @@ function suchInfoFelder(a) {
   for (var k in (a.felder || {})) {
     var v = trim(a.felder[k]);
     if (v.replace(/[*?%]/g, "").length < 2) fail("Feld " + k + ": Wert zu unspezifisch (mindestens 2 Zeichen ohne Platzhalter).");
+    if (trim(a.maske) && /[*?%]/.test(v)) {
+      var zeilen = maskOf(a.maske).getLines();
+      for (var i = 0; zeilen && i < zeilen.length; i++) {
+        if (S(zeilen[i].getKey()).toUpperCase() !== k.toUpperCase()) continue;
+        var typ = zeilen[i].getType();
+        if (typ === T.TYPE_INTEGER || typ === T.TYPE_LONG || typ === T.TYPE_NUMBER || typ === T.TYPE_FLOAT ||
+            typ === T.TYPE_DOUBLE || (typ >= T.TYPE_NUMBER_F0 && typ <= T.TYPE_NUMBER_F6))
+          fail("Zahlenfeld " + k + ": keine Platzhalter. Exakten Betrag angeben oder ueber ein anderes Feld eng suchen und den Wert in spalten kontrollieren.");
+      }
+    }
     var ok = new IXC.ObjKey(); ok.setName(S(k)); ok.setData([v]); keys.push(ok);
   }
   var nm = trim(a.name);
@@ -493,7 +544,7 @@ tool("elo_count",
   ["maske"], function (a) { return bestandZaehlen(a); });
 
 tool("elo_find_by_fields",
-  "Sucht ueber Indexfelder einer Maske (Datenbanksuche, exakt, Platzhalter * erlaubt). Mindestens ein Feld oder ein Name ist Pflicht - eine ganze Maske ohne Eingrenzung wird nicht gelistet. " +
+  "Sucht ueber Indexfelder einer Maske (Datenbanksuche, exakt, Platzhalter * nur fuer Text). Mindestens ein Feld oder ein Name ist Pflicht - eine ganze Maske ohne Eingrenzung wird nicht gelistet. " +
   "Seitenweise: max Treffer je Seite (hoechstens " + LIMIT.suche + "), ab = Startindex der Seite (0, 50, 100 ... bis " + LIMIT.blaettern + "); naechsteSeite nennt den naechsten Wert. " +
   "gesamt=true zaehlt alle Treffer. spalten grenzt die gezeigten Indexfelder ein, mapFelder zeigt bis " + LIMIT.mapSpalten + " Map-Felder je Treffer (eine Abfrage je Treffer).",
   { maske: { type: "string", description: "Maskenname oder -ID, z. B. 'Rechnung'" },
@@ -576,19 +627,65 @@ tool("elo_get_versions", "Versionsliste eines Dokuments, neueste zuerst.",
     return { id: S(v.sord.getId()), name: S(v.sord.getName()), versionen: res };
   });
 
+/* Eine kurze Leseprobe nur auf Wunsch. Der IX garantiert fuer fulltextContent keine Groesse.
+   Auch wenn der Server die Bereichsangabe ignoriert, nur den Anfang lesen. */
+function volltextProbe(ft, max) {
+  var limit = 4 * (max + 1) + 3;
+  try {
+    var stream = ELO.connect().download(ft.getUrl(), 0, limit), bytes;
+    try { bytes = stream.readNBytes(limit); } finally { stream.close(); }
+    var utf16 = bytes.length >= 2 && ((bytes[0] === -1 && bytes[1] === -2) || (bytes[0] === -2 && bytes[1] === -1));
+    var text = S(new java.lang.String(bytes, utf16 ? "UTF-16" : "UTF-8")).replace(/^\ufeff/, "");
+    var teil = text.substring(0, max).replace(/[\ud800-\udbff]$/, "");
+    return { text: teil, abgeschnitten: teil.length < text.length };
+  } catch (e) {
+    // Downloadfehler koennen die URL mitsamt Sitzung enthalten. Keine Rohmeldung ausgeben.
+    return { fehler: "ELO-Volltext nicht lesbar. Die Referenz allein belegt keinen abrufbaren Text." };
+  }
+}
+
+tool("elo_get_fulltext",
+  "Volltextdiagnose fuer ein Dokument: IX-Kennzeichen fulltext (Aufnahme) und fulltextDone (auch bei false sind Treffer moeglich) am Objekt, " +
+  "ELO-Volltextreferenz der gewaehlten Version. Keine iSearch-Abfrage. Nur mit maxZeichen > 0 eine Leseprobe, nie die Originaldatei.",
+  { objekt: P_OBJ,
+    versionId: { type: "string", description: "Optional: Version aus elo_get_versions, sonst die Arbeitsversion. Objektkennzeichen gelten nicht je Version." },
+    maxZeichen: { type: "integer", minimum: 0, maximum: 2000, description: "0 (Standard): nur Metadaten. 1 bis 2000: Anfang des unverschluesselten ELO-Volltexts mitlesen." } },
+  ["objekt"], function (a) {
+    var max = a.maxZeichen === undefined ? 0 : a.maxZeichen;
+    if (typeof max !== "number" || max !== Math.floor(max) || max < 0 || max > 2000) fail("maxZeichen: ganze Zahl von 0 bis 2000.");
+    var v = dokumentVersion(a), s = v.sord, d = v.doc, details = s.getDetails();
+    var flags = { fulltext: details && details.isFulltext ? !!details.isFulltext() : null,
+                  fulltextDone: details && details.isFulltextDone ? !!details.isFulltextDone() : null };
+    var ft = d.getFulltextContent ? d.getFulltextContent() : undefined;
+    var info = { referenz: ft === undefined ? null : !!ft };
+    var out = { id: S(s.getId()), name: S(s.getName()), objektKennzeichen: flags,
+                versionId: S(d.getId()), aktuell: !!d.isWorkVersion(), endung: S(d.getExt()),
+                eloVolltext: info, iSearch: "nicht geprueft" };
+    if (d.getLanguage && trim(d.getLanguage())) out.dokumentsprache = S(d.getLanguage());
+    if (ft) {
+      info.endung = S(ft.getExt());
+      info.inhaltstyp = S(ft.getContentType());
+      info.downloadAngeboten = !!trim(ft.getUrl());
+      info.verschluesselt = !!(ft.getEncryptionSet() || d.getEncryptionSet());
+      if (max && info.downloadAngeboten && !info.verschluesselt) info.leseprobe = volltextProbe(ft, max);
+    }
+    if (max && !info.leseprobe) info.leseprobe = { fehler: info.verschluesselt ? "Keine Leseprobe bei Verschluesselung." : "Kein Volltextdownload angeboten." };
+    out.hinweis = (flags.fulltext === false ? "Volltextaufnahme am Objekt ausgeschaltet. " : "") +
+      (info.referenz === false ? "IX liefert fuer diese Version keine Volltextreferenz. " : "") +
+      "Die Kennzeichen gelten fuer das Objekt, nicht je Version. Auch bei fulltextDone=false sind Treffer moeglich. " +
+      "Suchbarkeit separat mit elo_search im Bereich volltext pruefen.";
+    return out;
+  });
+
 tool("elo_get_text",
-  "Text eines Dokuments: PDF (mit Textebene), DOCX, XLSX, PPTX, XLS, EML und Textdateien. Gescannte PDFs ohne Textebene liefern keinen Text (kein OCR). Hoechstens " + LIMIT.textZeichen + " Zeichen.",
+  "Text aus der Originaldatei: PDF (mit Textebene), DOCX, XLSX, PPTX, XLS, EML und Textdateien. Kein OCR. " +
+  "Fuer ELOs Volltext und Verarbeitungsstand elo_get_fulltext verwenden. Hoechstens " + LIMIT.textZeichen + " Zeichen.",
   { objekt: P_OBJ,
     versionId: { type: "string", description: "Optional: bestimmte Version aus elo_get_versions, sonst die aktuelle" },
     maxZeichen: { type: "integer", description: "Standard 20000, hoechstens " + LIMIT.textZeichen },
     abZeichen: { type: "integer", description: "Optional: ab dieser Stelle weiterlesen" } },
   ["objekt"], function (a) {
-    var v = versionsOf(a.objekt), s = v.sord, d = null;
-    if (isFolder(s)) fail("Ordner haben keinen Inhalt.");
-    for (var i = 0; i < v.docs.length; i++) {
-      if (a.versionId ? S(v.docs[i].getId()) === S(a.versionId) : v.docs[i].isWorkVersion()) d = v.docs[i];
-    }
-    if (!d) fail(a.versionId ? "Version " + a.versionId + " gehoert nicht zu Objekt " + S(s.getId()) + "." : "Keine aktuelle Version gefunden.");
+    var v = dokumentVersion(a), s = v.sord, d = v.doc;
     if (Number(S(d.getSize())) > LIMIT.dateiBytes) fail("Datei zu gross (" + S(d.getSize()) + " Bytes).");
     var bytes;
     try { bytes = readAll(ELO.connect().download(d.getUrl(), 0, -1), LIMIT.dateiBytes); }
@@ -642,11 +739,11 @@ var WF_ART = { vorlage: "TEMPLATE", aktiv: "ACTIVE", beendet: "FINISHED" };
 
 tool("elo_workflow_templates", "Listet alle Workflow-Vorlagen (ID, Name, Eigentuemer).", {}, [], function () {
   var fwi = new IXC.FindWorkflowInfo(); fwi.setType(IXC.WFTypeC.TEMPLATE); fwi.setName("*");
-  var fr = ELO.ix().findFirstWorkflows(fwi, 300, IXC.WFDiagramC.mbLean), res = [];
-  try { var w = fr.getWorkflows(); for (var i = 0; i < w.length; i++) res.push({ id: S(w[i].getId()), name: S(w[i].getName()), eigentuemer: S(w[i].getOwnerName()) }); }
+  var fr = ELO.ix().findFirstWorkflows(fwi, 300, IXC.WFDiagramC.mbLean), res = [], begrenzt;
+  try { begrenzt = workflowGrenze(fr); var w = fr.getWorkflows() || []; for (var i = 0; i < w.length; i++) res.push({ id: S(w[i].getId()), name: S(w[i].getName()), eigentuemer: S(w[i].getOwnerName()) }); }
   finally { try { ELO.ix().findClose(fr.getSearchId()); } catch (e) {} }
   res.sort(function (x, y) { return x.name < y.name ? -1 : (x.name > y.name ? 1 : 0); });
-  return { vorlagen: res.length, liste: res };
+  return { vorlagen: res.length, liste: res, unvollstaendig: begrenzt };
 });
 
 function workflowDetail(id, art, ohneKonfig) {
@@ -669,6 +766,7 @@ function workflowDetail(id, art, ohneKonfig) {
       if (S(n.getEnterDateIso())) k.betreten = S(n.getEnterDateIso());
       if (S(n.getExitDateIso())) k.verlassen = S(n.getExitDateIso());
       k.aktiv = !!S(n.getEnterDateIso()) && !S(n.getExitDateIso());
+      if (k.aktiv && n.getType() === IXC.WFNodeC.TYPE_PERSONNODE) k.personenKnoten = true;
     }
     res.knoten.push(k);
   }
@@ -693,19 +791,21 @@ tool("elo_workflows_of_object",
     var s = sordOf(a.objekt);
     var fwi = new IXC.FindWorkflowInfo(); fwi.setType(a.beendete ? IXC.WFTypeC.FINISHED : IXC.WFTypeC.ACTIVE); fwi.setObjId(S(s.getId()));
     var fr = ELO.ix().findFirstWorkflows(fwi, LIMIT.workflows, IXC.WFDiagramC.mbLean), res = [];
+    var unvollstaendig;
     try {
-      var w = fr.getWorkflows();
+      unvollstaendig = workflowGrenze(fr);
+      var w = fr.getWorkflows() || [];
       for (var i = 0; i < w.length; i++) res.push({ id: S(w[i].getId()), name: S(w[i].getName()), vorlage: S(w[i].getTemplateId()),
                                                     gestartet: S(w[i].getStartDateIso()), eigentuemer: S(w[i].getOwnerName()) });
     } finally { try { ELO.ix().findClose(fr.getSearchId()); } catch (e) {} }
     if (!a.beendete) {
       for (var j = 0; j < res.length && j < LIMIT.aktiveKnoten; j++) {
         var d = workflowDetail(res[j].id, "aktiv", true), akt = [];
-        for (var k = 0; k < d.knoten.length; k++) if (d.knoten[k].aktiv) akt.push({ knoten: d.knoten[k].name, bearbeiter: d.knoten[k].bearbeiter || "", seit: d.knoten[k].betreten });
+        for (var k = 0; k < d.knoten.length; k++) if (d.knoten[k].aktiv) akt.push({ knoten: d.knoten[k].name, personenKnoten: d.knoten[k].personenKnoten, bearbeiter: d.knoten[k].bearbeiter || "", seit: d.knoten[k].betreten });
         res[j].aktiveKnoten = akt;
       }
     }
-    return { objekt: S(s.getName()), id: S(s.getId()), art: a.beendete ? "beendet" : "aktiv", workflows: res };
+    return { objekt: S(s.getName()), id: S(s.getId()), art: a.beendete ? "beendet" : "aktiv", workflows: res, unvollstaendig: unvollstaendig };
   });
 
 tool("elo_my_tasks", "Eigene offene Aufgaben wie im Aufgabenbereich des Clients (auch ueber Gruppen), neueste zuerst: Workflow-Aufgaben und Wiedervorlagen " +
@@ -774,6 +874,8 @@ function callTool(name, args) {
       ELO.close(); r = fn(args);
     }
     log(name + " ok (" + (java.lang.System.currentTimeMillis() - t0) + " ms)");
+    if (name === "elo_pdf_page") return { content: [{ type: "text", text: JSON.stringify(r.info) },
+      { type: "image", mimeType: "image/png", data: r.png }] };
     return { content: [{ type: "text", text: JSON.stringify(r, null, 1) }] };
   } catch (e) {
     log(name + " FEHLER " + errText(e));

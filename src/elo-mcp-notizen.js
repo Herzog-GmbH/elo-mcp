@@ -372,6 +372,13 @@ function mapSichern(p, werte, suffix) {
   return S(f.getAbsolutePath());
 }
 
+/* schritte: [{key, wert}] */
+function mapSchreiben(domain, id, objId, schritte) {
+  var arr = java.lang.reflect.Array.newInstance(IXC.KeyValue, schritte.length);
+  for (var i = 0; i < schritte.length; i++) arr[i] = new IXC.KeyValue(schritte[i].key, schritte[i].wert);
+  ELO.ix().checkinMap(domain, id, objId, arr, IXC.LockC.NO);
+}
+
 tool("elo_map_set",
   "Setzt Map-Felder eines Objekts oder eines laufenden Vorgangs (zweistufig: Vorschau bisher/neu, dann mit token ausfuehren; Sicherung der alten Werte, danach zuruecklesen). " +
   "felder: {\"SCHLUESSEL\": \"Wert\"}. Ein Feld leeren geht nur ausdruecklich ueber leeren=[\"SCHLUESSEL\"], ein leerer Wert in felder wird abgelehnt. " +
@@ -393,9 +400,7 @@ tool("elo_map_set",
       var vorher = {}, i, D = p.domain;
       for (i = 0; i < p.schritte.length; i++) vorher[p.schritte[i].key] = p.schritte[i].da ? p.schritte[i].alt : null;
       var sicherung = mapSichern(p, vorher, "-vorher");
-      var arr = java.lang.reflect.Array.newInstance(IXC.KeyValue, p.schritte.length);
-      for (i = 0; i < p.schritte.length; i++) arr[i] = new IXC.KeyValue(p.schritte[i].key, p.schritte[i].wert);
-      ELO.ix().checkinMap(D, p.id, p.objId, arr, IXC.LockC.NO);
+      mapSchreiben(D, p.id, p.objId, p.schritte);
       var neu = mapLesen(D, p.id), jetzt = {}, nachher = {}, abw = [];
       for (i = 0; i < p.schritte.length; i++) {
         var k = p.schritte[i].key, ist = hat(neu, k) ? neu[k] : "";
@@ -511,7 +516,7 @@ function feedPlan(a) {
   if (!text) fail("text ist leer.");
   if (text.length > LIMIT_FEED.text) fail("text hat " + text.length + " Zeichen, hoechstens " + LIMIT_FEED.text + ".");
   if (!S(s.getGuid())) fail("Objekt ohne GUID, kein Feed moeglich.");
-  if (/@\[/.test(text)) warn.push("Der Text erwaehnt Personen (@[...]); sie werden von ELO benachrichtigt.");
+  if (/@\[/.test(text)) warn.push("Der Text enthaelt @[...] (moegliche Erwaehnung). Eine Benachrichtigung ist nicht belegt.");
   var letzte = feedLesen(S(s.getId()), 10, ["UserComment"]).eintraege;
   for (var i = 0; i < letzte.length; i++)
     if (trim(letzte[i].getText()) === text) { warn.push("Derselbe Text steht schon im Feed (" + S(letzte[i].getCreateDateIso()) + ", " + S(letzte[i].getUserName()) + ")."); break; }

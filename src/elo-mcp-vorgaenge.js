@@ -132,7 +132,7 @@ tool("elo_workflows_of_template",
     var fwi = new IXC.FindWorkflowInfo(); fwi.setType(IXC.WFTypeC.ACTIVE); fwi.setTemplateId(id);
     var fr = ELO.ix().findFirstWorkflows(fwi, cap(a.max, 50, LIMIT_VG.liste), IXC.WFDiagramC.mbLean), res = [], mehr = false;
     try {
-      var w = fr.getWorkflows(); mehr = !!fr.isMoreResults();
+      var w = fr.getWorkflows(); mehr = workflowGrenze(fr);
       for (var i = 0; w && i < w.length; i++) res.push({ id: S(w[i].getId()), name: S(w[i].getName()), objekt: S(w[i].getObjId()),
                                                          gestartet: S(w[i].getStartDateIso()), eigentuemer: S(w[i].getOwnerName()) });
     } finally { try { ELO.ix().findClose(fr.getSearchId()); } catch (e) {} }

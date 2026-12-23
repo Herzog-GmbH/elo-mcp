@@ -85,6 +85,11 @@ param(
   [string] $IxLog2,
   # Eigener SSH-Schluessel fuer elo_ix_log (ssh -i, IdentitiesOnly), fuer beide Archive. Ohne Angabe gilt ~/.ssh/config.
   [string] $IxLogKey,
+  # Originaldateien: gesonderte Freigabe je Archiv und genau eine Konto-ID. Standard gesperrt.
+  [string] $OriginalExportKonto,
+  [string] $OriginalExportZiel,
+  [string] $OriginalExportKonto2,
+  [string] $OriginalExportZiel2,
   # Java nach so vielen Minuten ohne Werkzeugaufruf beenden. Nicht unter 5: so lange gilt ein
   # Vorschau-Token der schreibenden Werkzeuge, und es lebt nur in der JVM.
   [double] $LeerlaufMinuten = 10,
@@ -104,13 +109,15 @@ if (-not $IxUrl) { Log "Keine IX-URL. -IxUrl https://<server>:<port>/ix-<archiv>
 $archive = New-Object System.Collections.ArrayList
 [void] $archive.Add(@{ Name = $(if ($Name) { $Name.Trim() } else { "1" }); IxUrl = $IxUrl; CredentialFile = $CredentialFile
                        Schreiben = [bool] $Schreiben; Bauen = [bool] $Bauen; Text = $Archiv; Sso = [bool] $Sso; EloAuth = [bool] $EloAuth
-                       Provider = $EloAuthProvider; ClientId = $EloAuthClientId; IxLog = $IxLog })
+                       Provider = $EloAuthProvider; ClientId = $EloAuthClientId; IxLog = $IxLog
+                       ExportKonto = $OriginalExportKonto; ExportZiel = $OriginalExportZiel })
 if ($IxUrl2) {
   [void] $archive.Add(@{ Name = $(if ($Name2) { $Name2.Trim() } else { "2" }); IxUrl = $IxUrl2
                          CredentialFile = $(if ($CredentialFile2) { $CredentialFile2 } else { $CredentialFile })
                          Schreiben = [bool] $Schreiben2; Bauen = [bool] $Bauen2; Text = $Archiv2; Sso = [bool] $Sso2; EloAuth = [bool] $EloAuth2
-                         Provider = $EloAuthProvider2; ClientId = $(if ($EloAuthClientId2) { $EloAuthClientId2 } else { $EloAuthClientId }); IxLog = $IxLog2 })
-} elseif ($Name2 -or $Schreiben2 -or $Bauen2 -or $CredentialFile2 -or $Archiv2 -or $Sso2 -or $EloAuth2 -or $EloAuthProvider2 -or $EloAuthClientId2 -or $IxLog2) {
+                         Provider = $EloAuthProvider2; ClientId = $(if ($EloAuthClientId2) { $EloAuthClientId2 } else { $EloAuthClientId }); IxLog = $IxLog2
+                         ExportKonto = $OriginalExportKonto2; ExportZiel = $OriginalExportZiel2 })
+} elseif ($Name2 -or $Schreiben2 -or $Bauen2 -or $CredentialFile2 -or $Archiv2 -or $Sso2 -or $EloAuth2 -or $EloAuthProvider2 -or $EloAuthClientId2 -or $IxLog2 -or $OriginalExportKonto2 -or $OriginalExportZiel2) {
   Log "Angaben fuer das zweite Archiv ohne -IxUrl2."; exit 1
 }
 $mehrere = $archive.Count -gt 1
@@ -119,6 +126,20 @@ if ($mehrere) {
   if ($Direkt) { Log "-Direkt geht nur mit einem Archiv."; exit 1 }
 }
 foreach ($a in $archive) {
+  if ($a.ExportKonto -or $a.ExportZiel) {
+    if (-not $a.Bauen -or $a.ExportKonto -notmatch '^[1-9]\d*$' -or $a.ExportZiel -notmatch '^[A-Za-z]:[\\/]') {
+      Log "Originalexport erfordert Bauen, eine Konto-ID und ein lokales Ziel im selben Archiv."; exit 1
+    }
+    try {
+      $laufwerk = New-Object System.IO.DriveInfo ([IO.Path]::GetPathRoot($a.ExportZiel))
+      if ($laufwerk.DriveType -ne [IO.DriveType]::Fixed) { throw "Kein lokales Festlaufwerk" }
+      $ordner = New-Object System.IO.DirectoryInfo $a.ExportZiel
+      while ($ordner) {
+        if (-not $ordner.Exists -or ($ordner.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "Ordner fehlt oder ist umgeleitet" }
+        $ordner = $ordner.Parent
+      }
+    } catch { Log "Originalexport erfordert einen vorhandenen lokalen Ordner ohne Umleitung."; exit 1 }
+  }
   if ($a.Sso -and $a.EloAuth) { Log "SSO und ELOauth schliessen sich aus$(if ($mehrere) { " (Archiv '$($a.Name)')" })."; exit 1 }
   if ($a.Sso -or $a.EloAuth) { $a.CredentialFile = $null }
 }
@@ -143,7 +164,7 @@ foreach ($a in $archive) {
 }
 
 $javaExe = Join-Path $clientDir "jre\bin\java.exe"
-$skripte = @("elo.js", "elo-mcp.js", "elo-mcp-schreiben.js", "elo-mcp-bauen.js", "elo-mcp-masken.js", "elo-mcp-benutzer.js", "elo-mcp-rechte.js", "elo-mcp-vorgaenge.js", "elo-mcp-notizen.js", "elo-mcp-ergaenzungen.js", "elo-mcp-ablage.js", "elo-mcp-wiedervorlagen.js", "elo-mcp-anzeigeprofile.js", "elo-mcp-skripte.js", "elo-mcp-funktionsrechte.js", "elo-mcp-ixlog.js", "elo-mcp-start.js") | ForEach-Object { Join-Path $srcDir $_ }
+$skripte = @("elo.js", "elo-mcp.js", "elo-mcp-schreiben.js", "elo-mcp-bauen.js", "elo-mcp-masken.js", "elo-mcp-benutzer.js", "elo-mcp-rechte.js", "elo-mcp-vorgaenge.js", "elo-mcp-notizen.js", "elo-mcp-ergaenzungen.js", "elo-mcp-ablage.js", "elo-mcp-wiedervorlagen.js", "elo-mcp-anzeigeprofile.js", "elo-mcp-skripte.js", "elo-mcp-funktionsrechte.js", "elo-mcp-ixlog.js", "elo-mcp-pruefen.js", "elo-mcp-start.js") | ForEach-Object { Join-Path $srcDir $_ }
 # G1 legt sonst sofort 1/64 des RAM als Heap fest (508 MB bei 32 GB). Der C2-Compiler lohnt sich
 # fuer eine JVM, die nur Minuten laeuft und meist auf den IX wartet, nicht.
 $argList = @("-XX:+UseSerialGC", "-Xms32m", "-XX:TieredStopAtLevel=1",
@@ -181,6 +202,8 @@ foreach ($a in $archive) {
     ELO_MCP_ARCHIV_NAME = if ($mehrere) { $a.Name } else { $null }
     ELO_MCP_ARCHIVE     = $archivListe
     ELO_MCP_RF_LESEND   = if ($LesendeFunktionen) { $LesendeFunktionen } else { $null }
+    ELO_MCP_EXPORT_UID  = if ($a.ExportKonto) { $a.ExportKonto } else { $null }
+    ELO_MCP_EXPORT_DIR  = if ($a.ExportZiel) { $a.ExportZiel } else { $null }
     ELO_MCP_IXLOG       = if ($a.IxLog) { $a.IxLog.Trim() } else { $null }
     ELO_MCP_IXLOG_KEY   = if ($a.IxLog -and $IxLogKey) { $IxLogKey } else { $null }
   }

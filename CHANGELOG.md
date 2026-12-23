@@ -1,5 +1,30 @@
 # Änderungen
 
+## 0.22.0 – 2026-12-23
+
+Testdokumente ohne Hilfsskripte prüfen. Ein neues Werkzeug (jetzt 84), eines erweitert.
+
+- Neu `elo_test_run` (Stufe 3): eine Vorschau und ein `token` für den ganzen Ablauf. Legt eine lokale Testdatei mit Maske, Name und Feldern ab, setzt auf Wunsch Map-Felder, ruft auf Wunsch eine registrierte Funktion auf (`$ID` in `parameter` wird zur neuen Objekt-ID), wartet auf ein Map-Feld und gibt Indexfelder und Map aus. Nur im Archiv, das ausdrücklich Test heißt. Nach dem Ablegen führt ein Fehler nicht zum Abbruch ohne Antwort: `id`, `abbruchBei` und `fehler` stehen im Ergebnis. Map-Inhalte kommen nicht ins lokale Protokoll.
+- `elo_wait` wartet mit `mapFeld` auch auf ein Map-Feld, bis 120 Sekunden: auf einen genauen `wert` oder darauf, dass es gefüllt ist; `ungleich` nimmt Zwischenstände aus. `ausgabe` gibt danach Indexfelder und Map mit, mit `filter` eingegrenzt. Für Indexfeld und Ordner gelten weiter zehn Versuche und 30 Sekunden.
+- Ablegen und Map-Schreiben sind intern gemeinsame Funktionen; `elo_create_document` und `elo_map_set` arbeiten wie bisher.
+
+## 0.21.0 – 2026-12-16
+
+Lokaler Stand mit 83 Werkzeugen. Die folgenden Erweiterungen wurden ausschließlich offline mit synthetischen Daten geprüft. Die Abnahme am Testarchiv steht aus.
+
+- Zehn neue Lesewerkzeuge für aktive Vorgänge je Vorlage, Unterordner, begrenztes Warten, Volltextkontrollen, eigene Feed-Erwähnungen, Aufgabenansichten, PDF-Einzelseiten, Seitenauswahl, Überlappungen und Stapelprotokolle. `elo_whoami` meldet, ob ein IX-Log konfiguriert ist.
+- Bei vorgegebener Maske lehnen `elo_find_by_fields` und `elo_count` Platzhalter in Zahlenfeldern vor der Suche ab. Die Feed-Vorschau behauptet keine Benachrichtigung.
+- `elo_create_folders` legt bis zu 20 Ordner mit Vorschau und Rücklesen an. `elo_fulltext_enable` schaltet die Aufnahme einer bestimmten Arbeitsversion am Objekt ein. `elo_export_originals` erfordert eine zusätzliche, archivbezogene Freigabe und das direkte Exportrecht.
+- `elo_script_patch` ersetzt eindeutige Textstellen in der Archivfassung. Auch `elo_script_update` bindet die neuen Bytes an die Vorschau. Auf Wunsch gemeinsame Vorschau mit IX-Neuladen im Test. Unter Sperre erneute Versionsprüfung, danach Kontrolle des Ladestands. Die bisherige Version bleibt im Archiv.
+- Vorschaucodes werden vor der zweiten Prüfung verbraucht. Skriptquellen, Ordnerfelder des Stapels und Exportlisten entfallen im lokalen Ausführungsprotokoll. Paketmanifest einschließlich des bereits vorhandenen `elo_get_fulltext` abgeglichen.
+
+## 0.20.0 – 2026-12-16
+
+- Neues Lesewerkzeug `elo_get_fulltext` (insgesamt 69 Werkzeuge). Es zeigt die IX-Kennzeichen am Dokument und die Volltextreferenz der gewählten Version. Auf Wunsch liest es bis zu 2.000 Zeichen aus dem unverschlüsselten ELO-Volltext. Die Suchbarkeit wird separat geprüft.
+- `elo_get_text` und `elo_get_fulltext` fragen standardmäßig nur die Arbeitsversion ab. Eine explizite Versions-ID wird gegen die Versionsliste des eigenen Objekts geprüft.
+- `elo_search` fordert nur die Grunddaten der Treffer an. Es nennt die Suchbereiche, meldet IX-Abbruchgrenzen und gibt bei leeren Volltextsuchen einen Prüfhinweis. Bei ganzen Fragen schlägt es eine gezielte Suche nach einem Fachbegriff vor. Reine Platzhalter und ungültige Ordnerangaben werden abgewiesen.
+- Offline-Tests für Versionsauswahl, Berechtigungsfehler, Leseproben, Suchgrenzen und fehlende Ergebnisse. In einem Testarchiv lieferten Volltext und iSearch nach der Aufnahme einer Textdatei übereinstimmende Ergebnisse, obwohl `fulltextDone` weiterhin `false` war. Siehe [IX-Fallen](docs/FALLEN.md).
+
 ## 0.19.0 – 2026-12-11
 
 Drei Fehler behoben, vier neue Werkzeuge (jetzt 68), drei erweitert. Anlass: Kreditkartenabrechnung und IBAN-Regel in einem Testarchiv, wo Stichwortlisten, Masken und IX-Skripte über Hilfsskripte liefen.

@@ -77,6 +77,7 @@ $inhalt = [ordered]@{
   "src/elo-mcp-skripte.js" = "src\elo-mcp-skripte.js"
   "src/elo-mcp-funktionsrechte.js" = "src\elo-mcp-funktionsrechte.js"
   "src/elo-mcp-ixlog.js" = "src\elo-mcp-ixlog.js"
+  "src/elo-mcp-pruefen.js" = "src\elo-mcp-pruefen.js"
   "src/elo-mcp-start.js"  = "src\elo-mcp-start.js"
   "LICENSE"               = "LICENSE"
   "README.md"             = "README.md"

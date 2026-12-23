@@ -20,7 +20,7 @@ if (-not $clientDir) { Write-Host "ELO Client (bzw. ELO Java Client) nicht gefun
 
 $java = Join-Path $clientDir "jre\bin\java.exe"
 $jvmArgs = @("-XX:+UseSerialGC", "-Dfile.encoding=UTF-8", "-cp", (Join-Path $clientDir "lib\*"), "org.mozilla.javascript.tools.shell.Main")
-foreach ($s in "elo.js", "elo-mcp.js", "elo-mcp-schreiben.js", "elo-mcp-bauen.js", "elo-mcp-masken.js", "elo-mcp-benutzer.js", "elo-mcp-rechte.js", "elo-mcp-vorgaenge.js", "elo-mcp-notizen.js", "elo-mcp-ergaenzungen.js", "elo-mcp-ablage.js", "elo-mcp-wiedervorlagen.js", "elo-mcp-anzeigeprofile.js", "elo-mcp-skripte.js", "elo-mcp-funktionsrechte.js", "elo-mcp-ixlog.js") { $jvmArgs += "-f", (Join-Path $root "src\$s") }
+foreach ($s in "elo.js", "elo-mcp.js", "elo-mcp-schreiben.js", "elo-mcp-bauen.js", "elo-mcp-masken.js", "elo-mcp-benutzer.js", "elo-mcp-rechte.js", "elo-mcp-vorgaenge.js", "elo-mcp-notizen.js", "elo-mcp-ergaenzungen.js", "elo-mcp-ablage.js", "elo-mcp-wiedervorlagen.js", "elo-mcp-anzeigeprofile.js", "elo-mcp-skripte.js", "elo-mcp-funktionsrechte.js", "elo-mcp-ixlog.js", "elo-mcp-pruefen.js") { $jvmArgs += "-f", (Join-Path $root "src\$s") }
 $jvmArgs += "-f", (Join-Path $root "test\offline.js")
 
 # Dritter Lauf wie ein Java-Prozess fuer das zweite von zwei Archiven (so startet ihn elo-mcp.ps1 mit -IxUrl2).
@@ -79,6 +79,9 @@ Pruefe "Fehler ohne Art" ($art -eq "")
 # Ungueltige Schalter: elo-mcp.ps1 bricht vor dem Start ab, ohne ELO und ohne Browser.
 $url = "https://elo.example.com/ix-Archiv/ix"
 foreach ($fall in @(
+    @{ name = "Export ohne Bauen"; args = @("-IxUrl", $url, "-OriginalExportKonto", "77", "-OriginalExportZiel", "C:\Test"); text = "Originalexport erfordert" },
+    @{ name = "Export ohne Konto"; args = @("-IxUrl", $url, "-Bauen", "-OriginalExportZiel", "C:\Test"); text = "Originalexport erfordert" },
+    @{ name = "Export im zweiten Archiv ohne IxUrl2"; args = @("-IxUrl", $url, "-OriginalExportKonto2", "77"); text = "ohne -IxUrl2" },
     @{ name = "-Sso und -EloAuth schliessen sich aus"; args = @("-IxUrl", $url, "-Sso", "-EloAuth"); text = "schliessen sich aus" },
     @{ name = "-Sso2 und -EloAuth2 schliessen sich aus"; args = @("-IxUrl", $url, "-IxUrl2", "$url-2", "-Sso2", "-EloAuth2"); text = "schliessen sich aus" },
     @{ name = "-Sso2 ohne -IxUrl2"; args = @("-IxUrl", $url, "-Sso2"); text = "ohne -IxUrl2" },

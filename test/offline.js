@@ -20,7 +20,7 @@ pruefe("initialize: Hinweise nennen die Stufen", init.result.instructions.indexO
 
 var liste = handle({ jsonrpc: "2.0", id: 2, method: "tools/list" }).result.tools, namen = {};
 for (var i = 0; i < liste.length; i++) namen[liste[i].name] = true;
-var erwartet = 30 + (SCHREIBEN_ERLAUBT ? 16 : 0) + (BAUEN_ERLAUBT ? 22 : 0);
+var erwartet = 41 + (SCHREIBEN_ERLAUBT ? 17 : 0) + (BAUEN_ERLAUBT ? 26 : 0);
 pruefe("tools/list: " + erwartet + " Werkzeuge bei Stufen " + stufenText(), liste.length === erwartet, liste.length);
 pruefe("tools/list: Schreibwerkzeug nur mit -Schreiben", !!namen.elo_set_fields === SCHREIBEN_ERLAUBT);
 pruefe("tools/list: Bauwerkzeug nur mit -Bauen", !!namen.elo_workflow_build === BAUEN_ERLAUBT);
@@ -636,7 +636,7 @@ try {
       var fdV2 = mpJson(callTool("elo_feed_post", { objekt: "4711", text: "Rechnung sachlich geprueft" }));
       pruefe("elo_feed_post: gleicher Text wird gemeldet", enthaelt(fdV2.warnungen, "Derselbe Text"), JSON.stringify(fdV2.warnungen));
       var fdV3 = mpJson(callTool("elo_feed_post", { objekt: "4711", text: "@[Muster, Max (0A1B2C3D-0000-1111-2222-333344445555)] bitte freigeben" }));
-      pruefe("elo_feed_post: Erwaehnung wird gemeldet", enthaelt(fdV3.warnungen, "benachrichtigt"), JSON.stringify(fdV3.warnungen));
+      pruefe("elo_feed_post: Erwaehnung wird gemeldet", enthaelt(fdV3.warnungen, "Erwaehnung") && enthaelt(fdV3.warnungen, "nicht belegt"), JSON.stringify(fdV3.warnungen));
       pruefe("elo_feed_post: leerer Text abgelehnt", /leer/.test(mpJson(callTool("elo_feed_post", { objekt: "4711", text: "  " })).fehler));
       var fdLang = ""; while (fdLang.length <= LIMIT_FEED.text) fdLang += "0123456789";
       pruefe("elo_feed_post: zu langer Text abgelehnt", /hoechstens/.test(mpJson(callTool("elo_feed_post", { objekt: "4711", text: fdLang })).fehler));
@@ -1943,6 +1943,396 @@ pruefe("IX-Log: Antwort zerlegt", ixR.datei === "ix.log" && ixR.groesseMB === 10
 pruefe("IX-Log: Ticket maskiert", ixR.zeilen[0] === "10:00:00.000 a ticket=***, x", ixR.zeilen[0]);
 pruefe("IX-Log: Fehler des Servers erkannt", ixLogAntwort("#FEHLER log fehlt\n").fehler === "log fehlt");
 pruefe("IX-Log: Kennwort und Authorization maskiert", ixLogMaske("pwd=geheim Authorization: Bearer xyz") === "pwd=*** Authorization: ***", ixLogMaske("pwd=geheim Authorization: Bearer xyz"));
+
+/* ---------- Volltext: ein Objekt, getrennte Quellen, echte IX-Datentypen ohne Server ---------- */
+(function () {
+  var ixAlt = ELO.ix, connAlt = ELO.connect, s = new IXC.Sord(), details = new IXC.SordDetails();
+  var ordner = new IXC.Sord(), akt = new IXC.DocVersion(), alt = new IXC.DocVersion(), ft = new IXC.DocVersion();
+  var docs = [akt], auswahl, lock, downloads = [], suchanfragen = [], geschlossen = [], fehler = false;
+  var bytes, ergebnis, timeout = false, zuViele = false, mehr = false, verweigert = false;
+  s.setId(42); s.setType(254); s.setName("Bericht"); s.setParentId(7); s.setDetails(details);
+  ordner.setId(7); ordner.setType(1); ordner.setName("Berichte");
+  akt.setId(45); akt.setWorkVersion(true); akt.setExt("txt"); akt.setUrl("original");
+  alt.setId(43); alt.setWorkVersion(false); alt.setExt("pdf");
+  ft.setExt("txt"); ft.setContentType("text/plain"); ft.setUrl("nur-intern"); ft.setSize(123);
+  function lesen(a) { return HANDLERS.elo_get_fulltext.fn(a || { objekt: "42" }); }
+  function suchen(a) { return HANDLERS.elo_search.fn(a || { query: "Begriff", ordner: "7", bereich: ["volltext"], max: 100 }); }
+  ELO.ix = function () { return {
+    checkoutDoc: function (id, version, z, l) {
+      if (verweigert) throw new Error("kein Zugriff");
+      auswahl = [String(id), version, z]; lock = l;
+      return { getSord: function () { return s; }, getDocument: function () { return { getDocs: function () { return docs; } }; } };
+    },
+    checkoutSord: function (id) { return { getSord: function () { return String(id) === "7" ? ordner : s; } }; },
+    findFirstSords: function (fi, max, z) {
+      var es = fi.getFindByESearch();
+      suchanfragen.push([Number(es.getSearchParams().getSearchIn()), Number(es.getSearchOptions().getCurrentFolderId()), max, z]);
+      return { getSords: function () { return ergebnis; }, isBreakTimeout: function () { return timeout; },
+               isBreakTotalCount: function () { return zuViele; }, isMoreResults: function () { return mehr; },
+               getSearchId: function () { return "suche"; } };
+    },
+    findClose: function (id) { geschlossen.push(id); }
+  }; };
+  ELO.connect = function () { return { download: function (url, ab, anzahl) {
+    downloads.push([String(url), ab, anzahl]);
+    if (fehler) throw new Error("nicht lesbar: " + url);
+    return new java.io.ByteArrayInputStream(bytes);
+  } }; };
+  try {
+    var t = freieWerkzeuge().filter(function (x) { return x.name === "elo_get_fulltext"; })[0];
+    pruefe("Volltext: Stufe 1, nur lesen", t.annotations.readOnlyHint && HANDLERS.elo_get_fulltext.stufe === 1);
+    var a = lesen();
+    pruefe("Volltext: Arbeitsversion direkt ohne Sperre", auswahl[0] === "42" && auswahl[1] === null && auswahl[2] == IXC.EditInfoC.mbSordDoc &&
+           lock == IXC.LockC.NO && a.versionId === "45" && a.aktuell);
+    pruefe("Volltext: ausgeschaltet und ohne Referenz", a.objektKennzeichen.fulltext === false && a.objektKennzeichen.fulltextDone === false &&
+           a.eloVolltext.referenz === false && /ausgeschaltet/.test(a.hinweis));
+    // Der Java-Getter erzeugt bei null selbst ein leeres SordDetails. Fehlende Daten separat simulieren.
+    var echt = s;
+    s = { getType: function () { return 254; }, getId: function () { return 42; }, getName: function () { return "Bericht"; },
+          getDetails: function () { return null; } };
+    pruefe("Volltext: fehlende Details sind unbekannt", lesen().objektKennzeichen.fulltext === null && lesen().objektKennzeichen.fulltextDone === null);
+    s = echt; details.setFulltext(true); details.setFulltextDone(true);
+    a = lesen({ objekt: "42", maxZeichen: 4 });
+    pruefe("Volltext: Done ohne Referenz ist kein Textnachweis", a.objektKennzeichen.fulltextDone && !a.eloVolltext.referenz && !!a.eloVolltext.leseprobe.fehler);
+    details.setFulltextDone(false); akt.setFulltextContent(ft);
+    a = lesen();
+    pruefe("Volltext: Referenz trotz Done=false, Index offen", a.objektKennzeichen.fulltext && !a.objektKennzeichen.fulltextDone &&
+           a.eloVolltext.referenz && a.eloVolltext.downloadAngeboten && a.iSearch === "nicht geprueft" && /Treffer moeglich/.test(a.hinweis));
+    pruefe("Volltext: keine URL, Groesse, Suche oder automatischer Download", !/nur-intern|123|original/.test(JSON.stringify(a)) &&
+           !a.eloVolltext.leseprobe && !downloads.length && !suchanfragen.length);
+    docs = [alt, akt]; a = lesen({ objekt: "42", versionId: "43" });
+    pruefe("Volltext: alte Version aus eigener Liste, Kennzeichen am Objekt", auswahl[1] === "-1" && !a.aktuell && a.versionId === "43" &&
+           !a.eloVolltext.referenz && a.objektKennzeichen.fulltext);
+    pruefe("Volltext: fremde Version abgelehnt", /gehoert nicht/.test(fange(function () { lesen({ objekt: "42", versionId: "99" }); })) && auswahl[1] === "-1");
+    pruefe("Volltext: anderes Objekt vom IX abgelehnt", /angeforderte Objekt/.test(fange(function () { lesen({ objekt: "99", maxZeichen: 4 }); })));
+    pruefe("Volltext: Listen und Sonderwerte abgelehnt", /versionId/.test(fange(function () { lesen({ objekt: "42", versionId: "-1" }); })) &&
+           /einzelnes Objekt/.test(fange(function () { lesen({ objekt: ["42"] }); })));
+    pruefe("Volltext: leeres Objekt abgelehnt", /Objekt/.test(fange(function () { lesen({ objekt: " " }); })));
+    s.setType(1);
+    pruefe("Volltext: Ordner abgelehnt", /Ordner/.test(fange(function () { lesen(); })));
+    s.setType(254); docs = [alt];
+    pruefe("Volltext: keine Arbeitsversion, kein Ausweichen", /aktuelle Version/.test(fange(function () { lesen(); })));
+    docs = [{ getId: function () { return 45; }, getExt: function () { return "txt"; }, isWorkVersion: function () { return true; } }];
+    pruefe("Volltext: fehlende Client-Methode bleibt unbekannt", lesen().eloVolltext.referenz === null);
+    docs = [akt]; verweigert = true;
+    pruefe("Volltext: fehlendes Leserecht bleibt ein Fehler", /kein Zugriff/.test(fange(function () { lesen(); })));
+    verweigert = false;
+    var probe = { objekt: "42", maxZeichen: 4 };
+    ft.setUrl(null);
+    pruefe("Volltext: Referenz ohne URL", !lesen(probe).eloVolltext.downloadAngeboten && !downloads.length);
+    ft.setUrl("nur-intern"); ft.setEncryptionSet(2);
+    pruefe("Volltext: verschluesselt ohne Download", /Verschluesselung/.test(lesen(probe).eloVolltext.leseprobe.fehler) && !downloads.length);
+    ft.setEncryptionSet(0);
+    pruefe("Volltext: feste Zeichengrenze", /maxZeichen/.test(fange(function () { lesen({ objekt: "42", maxZeichen: 2001 }); })));
+    bytes = new java.lang.String("\ufeffGr\u00fcne Wiese").getBytes("UTF-8");
+    var p = lesen(probe).eloVolltext.leseprobe;
+    pruefe("Volltext: begrenzter UTF-8-Auszug ohne BOM", p.text === "Gr\u00fcn" && p.abgeschnitten && downloads[0][0] === "nur-intern" &&
+           downloads[0][1] === 0 && downloads[0][2] > 4 && downloads[0][2] < 32);
+    bytes = new java.lang.String("B\u00e4r").getBytes("UTF-16");
+    p = lesen(probe).eloVolltext.leseprobe;
+    pruefe("Volltext: UTF-16 mit BOM", p.text === "B\u00e4r" && !p.abgeschnitten);
+    fehler = true; a = lesen(probe);
+    pruefe("Volltext: URL auch im Fehlerfall verborgen", a.eloVolltext.leseprobe.fehler && !/nur-intern/.test(JSON.stringify(a)));
+    fehler = false; bytes = new java.lang.String("Datei").getBytes("UTF-8");
+    pruefe("Original: elo_get_text liest weiter nur die Datei", HANDLERS.elo_get_text.fn(probe).text === "Date" && downloads[3][0] === "original");
+    ergebnis = null;
+    var r = suchen(), q = suchanfragen[0], c = IXC.esearch.ESearchParamsC;
+    pruefe("iSearch: FULLTEXT, Ordner, Limit, Grunddaten", q[0] == c.FULLTEXT && q[1] === 7 && q[2] === LIMIT.suche && q[3] == IXC.SordC.mbMin);
+    pruefe("iSearch: keine Treffer, Diagnose ohne weitere Suche", r.treffer === 0 && /elo_get_fulltext/.test(r.hinweis) &&
+           r.ordnerId === "7" && suchanfragen.length === 1 && geschlossen[0] === "suche");
+    r = suchen({ query: "Bericht", bereich: ["titel"], ordner: "7" });
+    pruefe("iSearch: kein Volltexthinweis bei reiner Titelsuche", suchanfragen[1][0] == c.TITLE && !r.hinweis);
+    timeout = true; r = suchen();
+    pruefe("iSearch: Zeitlimit ist kein Negativbefund", r.unvollstaendig && /Zeitlimit/.test(r.hinweis));
+    timeout = false; zuViele = true; r = suchen();
+    pruefe("iSearch: Trefferlimit erkannt", r.unvollstaendig && /Trefferlimit/.test(r.hinweis));
+    zuViele = false; mehr = true; r = suchen();
+    pruefe("iSearch: leere Seite trotz weiterer Treffer", r.unvollstaendig && r.mehrVorhanden && /weitere Ergebnisse/.test(r.hinweis));
+    mehr = false; ergebnis = [s];
+    r = suchen({ query: "Bericht", ordner: "7" });
+    pruefe("iSearch: Standardbereiche und Treffer bleiben erhalten", suchanfragen[5][0] === (c.TITLE | c.FULLTEXT | c.INDEX_FIELDS) &&
+           r.ergebnisse[0].id === "42" && !r.hinweis);
+    pruefe("iSearch: leere Ordnerangabe weitet nicht aus", /Objekt/.test(fange(function () { suchen({ query: "Text", ordner: "" }); })));
+    pruefe("iSearch: Dokument als Ordner abgelehnt", /Ordner/.test(fange(function () { suchen({ query: "Text", ordner: "42" }); })));
+    pruefe("iSearch: nur Platzhalter abgelehnt", /Platzhalter/.test(fange(function () { suchen({ query: "*:*" }); })));
+    pruefe("iSearch: ungueltiger Bereich abgelehnt", /Bereich/.test(fange(function () { suchen({ query: "Text", bereich: ["constructor"] }); })));
+    ergebnis = [];
+    r = suchen({ query: "Wann sinkt der Druck", ordner: "7", bereich: ["volltext"] });
+    pruefe("iSearch: bei ganzer Frage Fachwort vorschlagen, nicht selbst nachsuchen", /Fachwort/.test(r.hinweis) &&
+           suchanfragen.length === 7 && r.ordnerId === "7" && suchanfragen[6][0] === c.FULLTEXT);
+    r = suchen({ query: 'FELD:"Fester Begriff"', ordner: "7" });
+    pruefe("iSearch: keine Vereinfachung einer Feldabfrage empfehlen", r.hinweis && !/Fachwort/.test(r.hinweis));
+    pruefe("iSearch: alle Suchen geschlossen, keine Ersatzsuche", suchanfragen.length === 8 && geschlossen.length === 8);
+  } finally { ELO.ix = ixAlt; ELO.connect = connAlt; }
+})();
+
+/* 0.21: nur synthetische Objekte, PDFBox-Datei im Speicher und lokale IX-Datentypen. */
+(function () {
+  var altIx=ELO.ix, altConn=ELO.connect, altWarte=warte, altLog=protokoll, altSich=jsonSichern, altMaske=maskOf;
+  var altArchiv=ARCHIV_NAME, altProfil=feedLesen, altTest=testArchiv, altOrte=ixSkriptLesen, altPfad=pathOf, altMap=mapLesen;
+  var kontoGuid="12345678-9ABC-4DEF-8111-123456789ABC", such=0, closed=0, wfSuchen=[], warten=0;
+  var doc=new IXC.Sord(), root=new IXC.Sord(), unter=new IXC.Sord(), gleich=new IXC.Sord(), v=new IXC.DocVersion();
+  root.setId(7); root.setName("Wurzel"); root.setType(1);
+  unter.setId(8); unter.setName("Ordner"); unter.setParentId(7); unter.setType(1);
+  doc.setId(42); doc.setName("Probe"); doc.setType(254); doc.setParentId(8); doc.setDoc(45); doc.setDetails(new IXC.SordDetails());
+  doc.setAccess(IXC.AccessC.LUR_READ|IXC.AccessC.LUR_WRITE);
+  var key=new IXC.ObjKey(); key.setName("STAND"); key.setData(["fertig"]); doc.setObjKeys([key]);
+  gleich.setId(43); gleich.setName("probe"); gleich.setType(254); gleich.setParentId(8); gleich.setAccess(IXC.AccessC.LUR_READ);
+  v.setId(45); v.setWorkVersion(true); v.setExt("pdf"); v.setUrl("intern");
+  var linie=new IXC.DocMaskLine(); linie.setId(3); linie.setKey("BETRAG"); linie.setName("Betrag"); linie.setType(3010);
+  var m=new IXC.DocMask(); m.setId(9); m.setName("Ordner"); m.setLines([linie]);
+  var md=new IXC.DocMaskDetails(); md.setFolderMask(true); m.setDetails(md);
+  var daten={}, erstellt=[], prot=[], sicher=0, schreiben=0, reloads=0, komp=new java.util.HashMap(), uebertragen=null, neueVersion=null;
+  var pdf=new Packages.org.apache.pdfbox.pdmodel.PDDocument(), p=new Packages.org.apache.pdfbox.pdmodel.PDPage();
+  pdf.addPage(p);
+  var str=new Packages.org.apache.pdfbox.pdmodel.PDPageContentStream(pdf,p);
+  str.addRect(80,80,150,260); str.fill(); str.close();
+  pdf.addPage(new Packages.org.apache.pdfbox.pdmodel.PDPage());
+  var buf=new java.io.ByteArrayOutputStream(); pdf.save(buf); pdf.close();
+  var bytes=buf.toByteArray(), hash=S(java.util.Base64.getEncoder().encodeToString(java.security.MessageDigest.getInstance("SHA-256").digest(bytes)));
+  var gruppe={id:"43",seiten:[{seite:1,rang:1,drehung:90}]}, plan={version:"45",seiten:2,hash:hash,leer:[2],dokumente:[gruppe]};
+  var aufgabe=["4","","","[]","","9","false",'[{"filterType":"IS","texts":["Pruefen"]}]',"",
+    '[{"id":3,"filterType":"IS","texts":["100"]}]',"55","",'[{"texts":["Offen"]}]',"","true",""].join("\u00b6");
+  var altExport=exportKonfig, darfExport=false, exportTest=false;
+  var gesperrt=false, zielVersion=false, volltextZ=null, pfad="Administration/IndexServer Scripting Base";
+  function aufruf(name,a) { return HANDLERS[name].fn(a); }
+  function ergebnis(liste) {
+    return { getSords:function(){return liste;}, getWorkflows:function(){return liste;}, isMoreResults:function(){return false;},
+      getSearchId:function(){return "s";}, isBreakTimeout:function(){return false;} };
+  }
+  function comment(text) {
+    return { getType:function(){return "UserComment";}, getText:function(){return text;}, getUserName:function(){return "Tester";},
+      getGuid:function(){return "c";}, getCreateDateIso:function(){return "20260102112233";} };
+  }
+  function wf(id,tpl) {
+    var w=new IXC.WFDiagram(); w.setId(id); w.setName("Muster"); w.setTemplateId(tpl); w.setObjId(42); return w;
+  }
+  ELO.ix=function () { return {
+    checkoutDoc:function (id,ver,z,lock) {
+      return { getSord:function () { return S(id)==="43" ? gleich : doc; }, getDocument:function () {
+        return { getDocs:function () { return [v]; }, setDocs:function(d) { neueVersion=d[0]; } };
+      } };
+    },
+    checkoutSord:function(id,z,lock) {
+      var s={"7":root,"8":unter,"42":doc,"43":gleich}[S(id)] || daten[S(id)];
+      if (lock==IXC.LockC.YES && zielVersion) s.setDoc(99);
+      return { getSord:function(){return s;} };
+    },
+    checkoutUser:function(){return {getId:function(){return 55;},getName:function(){return "Tester";},getFlags:function(){return darfExport ? IXC.AccessC.FLAG_EXPORT : 0;}};},
+    checkoutDocMask:function(){return m;},
+    findFirstSords:function(fi,max,z) {
+      such++;
+      if (fi.getFindByESearch()) return ergebnis([doc]);
+      if (fi.getFindByIndex()) return ergebnis([]);
+      if (exportTest) return ergebnis([doc,gleich]);
+      return ergebnis(S(fi.getFindChildren().getParentId())==="7" ? [unter] : [doc,gleich]);
+    },
+    findFirstWorkflows:function(fi,max,z) {
+      such++;
+      if (S(fi.getType())==="TEMPLATE") return ergebnis([wf(12,0)]);
+      if (S(fi.getObjId())==="43") return ergebnis([]);
+      wfSuchen.push(S(fi.getType())+":"+S(fi.getTemplateId()));
+      return ergebnis([wf(40,12)]);
+    },
+    checkoutWorkFlow:function(id,typ) { return wf(Number(id),12); },
+    findClose:function(){closed++;},
+    checkoutUserProfile:function () { return {getOptions:function(){return [{getKey:function(){return "EloJ.S.TaskView.Offen";},getValue:function(){return aufgabe;}}];}}; },
+    checkinSord:function(s,z,lock) {
+      if (z==IXC.SordC.mbOnlyUnlock) return s.getId();
+      if (s===doc || S(s.getId())==="42") { volltextZ=z.getBset(); schreiben++; return 42; }
+      if (gesperrt) throw new Error("Stopp");
+      var id=100+erstellt.length; s.setId(id); daten[S(id)]=s; erstellt.push(id); return id;
+    },
+    createSord:function(parent,maske) {
+      var s=new IXC.Sord(); s.setType(1); s.setMask(Number(maske)); s.setParentId(Number(parent));
+      return { getSord:function(){return s;} };
+    },
+    checkinDocBegin:function() { neueVersion.setUrl("intern"); return { getDocs:function(){return [neueVersion];} }; },
+    checkinDocEnd:function() {
+      bytes=uebertragen; v.setId(91); v.setMd5(md5Hex(bytes)); doc.setDoc(91);
+      return { getDocs:function(){return [v];} };
+    },
+    getCompiledScripts:function(){return komp;},
+    reloadScripts:function(){reloads++; komp.put("42",S(v.getMd5()));}
+  }; };
+  ELO.connect=function(){return {
+    getLoginResult:function(){return {getUser:function(){return {getGuid:function(){return "("+kontoGuid+")";},getId:function(){return 55;}};}};},
+    download:function(){return new java.io.ByteArrayInputStream(bytes);},
+    upload:function(url,f){uebertragen=java.nio.file.Files.readAllBytes(f.toPath());return "ok";}
+  };};
+  protokoll=function(e){prot.push(e);}; jsonSichern=function(){sicher++;return "synthetisch";};
+  warte=function(){warten++;}; maskOf=function(){return m;}; pathOf=function(){return pfad;};
+  feedLesen=function(){return {eintraege:[comment("@Tester"),comment("@[Test ("+kontoGuid+")]"),comment(kontoGuid)],mehr:false};};
+  mapLesen=function(domain,id){
+    if (domain==IXC.MapDomainC.DOMAIN_WORKFLOW_FINISHED) return { WF_1:JSON.stringify({id:"42",version:"45",phase:"fertig",hash:hash,plan:{leer:[2],gruppen:[gruppe]}}) };
+    return id==="42" ? { PLAN_1:JSON.stringify(plan) } : { QUELLE:"42",SUMME:"1" };
+  };
+  try {
+    pruefe("Zahlenfeld 3010: Wildcard vor IX ablehnen",/Zahlenfeld/.test(fange(function(){ aufruf("elo_find_by_fields",{maske:"M",felder:{BETRAG:"*57*"}}); })) && such===0);
+    pruefe("Zahlenfeld: exakter Betrag zulaessig",!!suchInfoFelder({maske:"M",felder:{BETRAG:"57,78"}}).getFindByIndex());
+    var r=aufruf("elo_workflow_overview",{});
+    pruefe("Aktive nur nach konkreter Vorlage",wfSuchen.join(",")==="ACTIVE:12" && r.eindeutigeAktiveAufSeite===1 && !r.adHocAbgedeckt,JSON.stringify(r));
+    pruefe("Zeitlimit auch ohne weitere Workflowtreffer melden",workflowGrenze({isBreakTimeout:function(){return true;}}));
+    r=aufruf("elo_folder_overview",{ordner:"7"});
+    pruefe("Gleiche Titel im Unterordner",r.unterordner[0].dokumente===2 && r.unterordner[0].gleicheTitel[0].ids.length===2);
+    pruefe("Warten auf exakten Feldwert",aufruf("elo_wait",{objekt:"42",feld:"STAND",wert:"fertig",sekunden:0}).erfuellt);
+    pruefe("Warten ohne Wildcards",/exakten/.test(fange(function(){aufruf("elo_wait",{ordner:"7",name:"*"});})));
+    pruefe("Warten begrenzt",aufruf("elo_wait",{ordner:"7",name:"Neu",sekunden:0}).versuche===1);
+    // 0.22: Map-Feld und Testlauf
+    var map22=mapLesen, reihe=[{}, {Z_STATUS:"laeuft"}, {Z_STATUS:"fertig",Z_PW:"geheim",ANDERES:"x"}], lesungen=0;
+    mapLesen=function(){return reihe[Math.min(lesungen++,reihe.length-1)];};
+    r=aufruf("elo_wait",{objekt:"42",mapFeld:"Z_STATUS",ungleich:["laeuft"],sekunden:60,ausgabe:true,filter:"Z_"});
+    pruefe("Map-Feld: Zwischenstand gilt nicht als fertig",r.erfuellt && r.versuche===3 && r.stand==="fertig" && r.id==="42",JSON.stringify(r));
+    pruefe("Map-Feld: Ausgabe mit Indexfeld, Filter und Maskierung",r.objekt.indexfelder[0].wert==="fertig" && r.objekt.map.anzahl===2 && r.objekt.map.felder.Z_PW==="***" && !r.objekt.map.felder.ANDERES);
+    lesungen=0;
+    r=aufruf("elo_wait",{objekt:"42",mapFeld:"Z_STATUS",wert:"fertig",sekunden:0});
+    pruefe("Map-Feld: Zeit abgelaufen",!r.erfuellt && r.versuche===1 && r.stand==="(leer)" && r.objekt===undefined);
+    pruefe("Map-Feld: Geheimes nicht",/Passwort/.test(fange(function(){aufruf("elo_wait",{objekt:"42",mapFeld:"Z_PW"});})));
+    pruefe("Map-Feld: nicht mit Indexfeld mischen",/mapFeld gilt/.test(fange(function(){aufruf("elo_wait",{objekt:"42",mapFeld:"A",feld:"B"});})));
+    pruefe("Indexfeld weiter hoechstens 30 Sekunden",/0 bis 30/.test(fange(function(){aufruf("elo_wait",{objekt:"42",feld:"STAND",wert:"x",sekunden:31});})));
+    pruefe("ungleich nur mit mapFeld",/ungleich/.test(fange(function(){aufruf("elo_wait",{objekt:"42",feld:"STAND",wert:"x",ungleich:["y"]});})));
+    if (HANDLERS.elo_test_run && BAUEN_ERLAUBT) {
+      var anl=dokumentAnlegen, dpl=dokumentPlan, rfa=rfAufrufen, msch=mapSchreiben, tarch=testArchiv, narch=ARCHIV_NAME, ablauf=[], rfFehler=false;
+      dokumentPlan=function(x){return {vorschau:{name:x.name},warnungen:["w1"],fp:"d"};};
+      dokumentAnlegen=function(){ablauf.push("ablegen");return {id:"42",versionId:"45"};};
+      mapSchreiben=function(d,id,o,s){ablauf.push("map "+id+" "+s[0].key+"="+s[0].wert);};
+      rfAufrufen=function(n,x){ablauf.push(n+" "+x);if(rfFehler)throw new Error("RF kaputt");return {text:'{"ok":true}'};};
+      try {
+        var t22={ordner:"7",datei:"x.pdf",name:"Muster",map:{Z_STATUS:"neu"},funktion:"RF_probe",parameter:{objId:"$ID"},warteFeld:"Z_STATUS",sekunden:60};
+        testArchiv=function(){return true;}; ARCHIV_NAME="Latest";
+        pruefe("Testlauf: nur Archiv Test",/genannten Archiv/.test(fange(function(){aufruf("elo_test_run",t22);})) && !ablauf.length);
+        ARCHIV_NAME="Test"; reihe=[{Z_STATUS:"neu"},{Z_STATUS:"fertig"}]; lesungen=0; prot=[];
+        var v22=aufruf("elo_test_run",t22);
+        pruefe("Testlauf: eine Vorschau fuer alle Schritte, nichts ausgefuehrt",!ablauf.length && v22.token && v22.vorschau.schritt3_funktion.parameter.objId==="$ID" && /nicht neu/.test(v22.vorschau.schritt4_warten.bis) && v22.warnungen.indexOf("w1")>=0,JSON.stringify(v22));
+        t22.token=v22.token;
+        r=aufruf("elo_test_run",t22).ergebnis;
+        pruefe("Testlauf: Reihenfolge und neue ID",ablauf.join(";")==='ablegen;map 42 Z_STATUS=neu;RF_probe {"objId":"42"}',ablauf.join(";"));
+        pruefe("Testlauf: wartet ueber den gesetzten Anfangswert hinaus",r.vollstaendig && r.warten.versuche===2 && r.objekt.map.felder.Z_STATUS==="fertig" && r.funktion.ergebnis.ok,JSON.stringify(r));
+        pruefe("Testlauf: Map nicht im Protokoll",prot.length===1 && prot[0].ergebnis.id==="42" && !prot[0].ergebnis.objekt);
+        pruefe("Testlauf: token nur einmal",/token/.test(fange(function(){aufruf("elo_test_run",t22);})) && ablauf.length===3);
+        rfFehler=true; delete t22.token; t22.token=aufruf("elo_test_run",t22).token;
+        r=aufruf("elo_test_run",t22).ergebnis;
+        pruefe("Testlauf: Fehler der Funktion behaelt die ID",r.id==="42" && r.abbruchBei==="funktion" && /kaputt/.test(r.fehler) && !r.vollstaendig);
+        rfFehler=false; delete t22.token; t22.sekunden=0; reihe=[{Z_STATUS:"neu"}]; lesungen=0; t22.token=aufruf("elo_test_run",t22).token;
+        r=aufruf("elo_test_run",t22).ergebnis;
+        pruefe("Testlauf: abgelaufen, Hinweis auf elo_wait",!r.vollstaendig && !r.warten.erfuellt && /elo_wait/.test(r.hinweis) && r.objekt);
+        pruefe("Testlauf: ohne Funktion und Warten ablehnen",/elo_create_document/.test(fange(function(){aufruf("elo_test_run",{ordner:"7",datei:"x"});})));
+        pruefe("Testlauf: erwarteter Wert schon gesetzt",/sofort fertig/.test(fange(function(){aufruf("elo_test_run",{ordner:"7",datei:"x",map:{A:"1"},warteFeld:"A",warteWert:"1"});})));
+      } finally { dokumentAnlegen=anl; dokumentPlan=dpl; rfAufrufen=rfa; mapSchreiben=msch; testArchiv=tarch; ARCHIV_NAME=narch; }
+    }
+    mapLesen=map22; warten=0;
+    r=aufruf("elo_search_check",{ordner:"7",faelle:[{objekt:"42",begriff:"Test",versionId:"44"}],wartenSekunden:1});
+    pruefe("Kontrollsuche wiederholt, Rang und Version",r.messungen.length===2 && r.messungen[0][0].rang===1 && !r.messungen[0][0].erwarteteVersion && warten===1);
+    pruefe("Kontrollsuche nicht ausweiten",/Begriff/.test(fange(function(){aufruf("elo_search_check",{ordner:"7",faelle:[{objekt:"42",begriff:"*"}]});})));
+    r=aufruf("elo_feed_mentions",{ordner:"7",verfasser:"Tester",von:"2026-01-02",bis:"2026-01-02"});
+    pruefe("Nur eigene strukturierte Feed-Markierung",r.treffer===1 && !r.antwortenGeprueft && r.liste[0].text===undefined);
+    pruefe("Feed-Datumsgrenze",aufruf("elo_feed_mentions",{ordner:"7",von:"2026-01-03"}).treffer===0);
+    r=aufruf("elo_task_views",{}).ansichten[0];
+    pruefe("Aufgabenansicht: Maske, Indexfeld und Workflow-Status",r.indexfelder[0].feld==="BETRAG" && r.workflowStatus[0].werte[0]==="Offen" && r.bearbeiterId==="55");
+    pruefe("Unbekanntes Format nicht erraten",aufgabenAnsicht("Alt","3").formatUnbekannt);
+    doc.setAccess(0);
+    pruefe("PDF: Leserecht vor Download",/Leserecht/.test(fange(function(){aufruf("elo_pdf_page",{objekt:"42",seite:1});})));
+    doc.setAccess(IXC.AccessC.LUR_READ|IXC.AccessC.LUR_WRITE);
+    r=callTool("elo_pdf_page",{objekt:"42",seite:1});
+    pruefe("PDFBox gibt MCP-Bild zurueck",!r.isError && r.content[1].type==="image" && r.content[1].data.indexOf("iVBOR")==0, r.content[0].text);
+    pruefe("PDF: Seite ausserhalb abgelehnt",callTool("elo_pdf_page",{objekt:"42",seite:3}).isError);
+    r=aufruf("elo_pdf_sample",{objekt:"42"});
+    pruefe("PDF-Stichprobe ohne Textebene",r.stichprobe.bildseiten.join(",")==="1,2" && !r.stichprobe.textseiten.length);
+    r=seitenStichprobe(100,function(){return "";});
+    pruefe("100 Bildseiten: nur 1, 2 und 100",r.bildseiten.join(",")==="1,2,100" && r.ausgelassen===97);
+    r=seitenStichprobe(9,function(){return new Array(220).join("A");});
+    pruefe("Textseiten: erste vier und letzte zwei",r.textseiten.join(",")==="1,2,3,4,8,9" && r.bildseiten.length===1);
+    r=aufruf("elo_pdf_audit",{objekt:"42",protokollPrefix:"PLAN_",workflow:"49",workflowPrefix:"WF_",quellFeld:"QUELLE",zielOrdner:"8",zahlungsFelder:["SUMME"]});
+    pruefe("Stapel: Pruefsumme, beendeter Vorgang und Ausgabe",r.hashPasst && r.vorgangPasst && r.ausgaben.geprueft===1 && r.ausgaben.gesetzteZahlungsfelder===1 && !r.zuordnung.fehlt && !r.fastLeerAusgegeben,JSON.stringify(r));
+    plan.hash="falsch"; pruefe("Stapel: Hashabweichung stoppt",aufruf("elo_pdf_audit",{objekt:"42",protokollPrefix:"PLAN_"}).abgebrochen);
+    r=seitenZaehlen({leer:[1,1,7],dokumente:[gruppe]},2).zaehler;
+    pruefe("Stapel: doppelte, fehlende und fremde Seite",r.fehlt===1 && r.mehrfach===1 && r.ausserhalb===1);
+    function punkt(n) { var a=[]; for (var i=0;i<1024;i++) a.push(i===n?1:0); return {grau:a,summe:1,fastLeer:false}; }
+    pruefe("Scanfolge bei Drehung",randVergleich([punkt(0),punkt(70)],[punkt(1023),punkt(953)],10).links[0]===9);
+    pruefe("Ein Vordruck reicht nicht",!randVergleich([punkt(5),punkt(5)],[punkt(5),punkt(5)],2));
+    pruefe("Nur leere Seite ist keine Ueberlappung",!aufruf("elo_pdf_overlap",{links:"42",rechts:"43"}).verdacht);
+
+    if (SCHREIBEN_ERLAUBT) {
+      var batch={eltern:"7",maske:"9",ordner:[{name:"A",felder:{BETRAG:"57,78"}},{name:"B"}]};
+      pruefe("Ordner: Duplikat vorab",/doppelter/.test(fange(function(){aufruf("elo_create_folders",{eltern:"7",maske:"9",ordner:[{name:"A"},{name:"a"}]});})));
+      r=aufruf("elo_create_folders",batch);
+      pruefe("Ordner: nur Vorschau",!!r.token && !erstellt.length && !sicher);
+      batch.token=r.token; r=aufruf("elo_create_folders",batch).ergebnis;
+      pruefe("Ordner: zwei angelegt und rueckgelesen",r.vollstaendig && erstellt.length===2 && sicher===1,JSON.stringify(r));
+      gesperrt=true; delete batch.token; batch.token=aufruf("elo_create_folders",batch).token;
+      r=aufruf("elo_create_folders",batch).ergebnis;
+      pruefe("Ordner: Abbruch ohne Wiederholung",!r.vollstaendig && r.abbruchBei===1);
+    }
+    if (BAUEN_ERLAUBT) {
+      var tmp=java.nio.file.Files.createTempDirectory("elo-offline-").toRealPath();
+      try {
+        exportTest=true; gleich.setDeleted(true); v.setSize(bytes.length); v.setMd5(md5Hex(bytes));
+        var exportArgs={ordner:["8"]};
+        exportKonfig=function(){return {uid:"",ziel:""};};
+        pruefe("Export: ohne Konfiguration gesperrt",/nicht eingerichtet/.test(fange(function(){aufruf("elo_export_originals",exportArgs);})));
+        exportKonfig=function(){return {uid:"55",ziel:S(tmp)};};
+        pruefe("Export: separates Recht erforderlich",/Exportrecht/.test(fange(function(){aufruf("elo_export_originals",exportArgs);})));
+        darfExport=true;
+        var ex=aufruf("elo_export_originals",exportArgs);
+        pruefe("Export: geloeschtes Objekt ausgeschlossen",ex.vorschau.ordner[0].geloescht===1 && ex.vorschau.dateien.length===1 && !tmp.toFile().list().length);
+        exportArgs.token=ex.token; doc.setName("Anders");
+        pruefe("Export: Titelwechsel verwirft Freigabe",/geaendert/.test(fange(function(){aufruf("elo_export_originals",exportArgs);})));
+        doc.setName("Probe"); delete exportArgs.token;
+        exportArgs.token=aufruf("elo_export_originals",exportArgs).token;
+        var resExport=aufruf("elo_export_originals",exportArgs).ergebnis;
+        pruefe("Export: Kopie mit SHA-256 rueckgelesen",resExport.vollstaendig && resExport.geprueft[0].sha256.length===64,JSON.stringify(resExport));
+        pruefe("Export: gleiche Titel bleiben getrennt",exportName("42","45","gleich","pdf")!==exportName("44","45","gleich","pdf"));
+        pruefe("Export: Dateityp eingeschraenkt",/Dateityp/.test(fange(function(){exportName("42","45","a","exe");})));
+      } finally {
+        exportTest=false; exportKonfig=altExport; gleich.setDeleted(false);
+        var testOrdner=tmp.toFile().listFiles();
+        for (var ti=0;ti<testOrdner.length;ti++) {
+          var dir=testOrdner[ti];
+          if (!dir.toPath().getParent().equals(tmp) || S(dir.getName()).indexOf("export-")!==0) continue;
+          var dateien=dir.listFiles();
+          for (var di=0;di<dateien.length;di++) if (S(dateien[di].getName())==="42-45-Probe.pdf") dateien[di]["delete"]();
+          dir["delete"]();
+        }
+        tmp.toFile()["delete"]();
+      }
+      var arg={objekt:"42",versionId:"45"};
+      doc.setAccess(IXC.AccessC.LUR_READ);
+      pruefe("Volltext: ohne Schreibrecht gesperrt",/Schreiben/.test(fange(function(){aufruf("elo_fulltext_enable",arg);})));
+      doc.setAccess(IXC.AccessC.LUR_READ|IXC.AccessC.LUR_WRITE); doc.getDetails().setFulltextDone(true);
+      var vor=aufruf("elo_fulltext_enable",arg);
+      arg.token=vor.token; zielVersion=true;
+      pruefe("Volltext: Wechsel vor Sperre abgefangen",/Arbeitsversion/.test(fange(function(){aufruf("elo_fulltext_enable",arg);})) && !schreiben);
+      doc.setDoc(45); zielVersion=false; delete arg.token;
+      arg.token=aufruf("elo_fulltext_enable",arg).token;
+      r=aufruf("elo_fulltext_enable",arg).ergebnis;
+      pruefe("Volltext: nur mbDetails, Done bleibt bestehen",r.geprueft && doc.getDetails().isFulltextDone() && volltextZ==IXC.SordC.mbDetails && schreiben===1 && sicher>=2);
+      pruefe("Patch: nur eindeutige Treffer",/genau einmal/.test(fange(function(){skriptErsetzen("aaa",[{alt:"aa",neu:"x"}]);})));
+      pruefe("Patch: keine Ueberlappung",/ueberlappen/.test(fange(function(){skriptErsetzen("abc",[{alt:"ab",neu:"x"},{alt:"bc",neu:"y"}]);})));
+      pruefe("Patch: immer Archiv als Ausgang",skriptErsetzen("ab",[{alt:"a",neu:"b"},{alt:"b",neu:"c"}])==="bc");
+      testArchiv=function(){return true;}; v.setExt("js"); bytes=textBytes("function test() { return 1; }","UTF-8",false); v.setMd5(md5Hex(bytes));
+      komp.put("42",S(v.getMd5()));
+      ixSkriptLesen=function(){return {id:"42",md5:S(v.getMd5()),ueber:[pfad]};};
+      arg={objekt:"42",kommentar:"Probe",erwartetMd5:S(v.getMd5()),ersetzungen:[{alt:"return 1",neu:"return ("}],ixNeuLaden:true};
+      pruefe("Patch: Syntaxfehler",/Syntaxfehler/.test(fange(function(){aufruf("elo_script_patch",arg);})));
+      arg.ersetzungen[0].neu="return 2";
+      ARCHIV_NAME="Latest";
+      pruefe("Patch: kein Neuladen bei zufaelligem Namensbestandteil",/genannten Archiv/.test(fange(function(){aufruf("elo_script_patch",arg);})));
+      ARCHIV_NAME="Test";
+      vor=aufruf("elo_script_patch",arg);
+      pruefe("Patch: Diff und gemeinsames Laden vorab",vor.vorschau.aenderung.diff.indexOf("return 2")>=0 && vor.vorschau.ixNeuLaden && !reloads);
+      arg.token=vor.token; komp.put("93","fremd");
+      pruefe("Patch: fremder Ladestand",/geaendert/.test(fange(function(){aufruf("elo_script_patch",arg);})) && !uebertragen);
+      delete arg.token; arg.token=aufruf("elo_script_patch",arg).token;
+      r=aufruf("elo_script_patch",arg).ergebnis;
+      pruefe("Patch: neue Version und exakt einmal laden",r.neueVersionId==="91" && r.ladestand.aktuell && reloads===1 && !r.ladestand.andereGeladeneGeaendert,JSON.stringify(r));
+      pruefe("Patch: kein Quelltext im Audit",JSON.stringify(prot).indexOf("return 2")<0);
+    }
+    pruefe("Kontrollen: jede Suche geschlossen",such===closed);
+  } finally {
+    ELO.ix=altIx; ELO.connect=altConn; warte=altWarte; protokoll=altLog; jsonSichern=altSich; maskOf=altMaske;
+    ARCHIV_NAME=altArchiv; feedLesen=altProfil; testArchiv=altTest; ixSkriptLesen=altOrte; pathOf=altPfad; mapLesen=altMap;
+  }
+})();
 
 OUT.println("");
 OUT.println(okZahl + " ok, " + fehlerZahl + " Fehler");

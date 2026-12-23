@@ -8,8 +8,10 @@ Was uns beim Bau dieses Servers begegnet ist, geprüft gegen einen Indexserver 2
 |---|---|
 | `FindChildren` neben `findByESearch` wird **still ignoriert**. Die Suche läuft dann über das ganze Archiv. | Ordner über `DocumentOptions.setCurrentFolderId(<ordnerId>)` als `searchOptions` begrenzen. Das schließt Unterordner ein. |
 | `FindByESearch` ohne `searchOptions` → `ELOIX:1000 SearchOptions is null`. Mit leerem `ESearchOptions` → `ELOIX:2000 Falscher Parameter`. | Es muss `DocumentOptions` sein. `searchIn` ist ein Bitfeld aus `ESearchParamsC` (TITLE, FULLTEXT, INDEX_FIELDS, EXTRA_TEXT, VERSION, FEED). |
+| Eine lesbare Originaldatei liefert keinen Volltexttreffer. | Mit `elo_get_fulltext` zuerst die Aufnahme und die Referenz zur Arbeitsversion prüfen. Dann nach einer Wartezeit mit `ESearchParamsC.FULLTEXT` allein ein Wort aus dem Text im selben Ordner suchen. Bei `isBreakTimeout()` oder `isBreakTotalCount()` kann das Ergebnis unvollständig sein. Keine automatische Ersatzsuche. [iSearch in der Praxis](https://docs.elo.com/admin/config/25-lts/de-de/elo-isearch/guide/in-practice.html) |
 | `FindChildren.endLevel = 0` wirkt wie `1`. | `1` = direkte Kinder, `2` = zwei Ebenen, `-1` = beliebig tief. Mit `findByIndex` kombiniert grenzt `FindChildren` korrekt ein. |
 | Suchen ohne `findClose` lassen Suchen auf dem Server offen. | `findClose(searchId)` immer im `finally`. |
+| Eine ganze Frage liefert trotz passendem Volltext keinen Treffer. | Wortanfänge ersetzen keine Synonyme. Den Fachbegriff einzeln mit den gleichen Filtern testen. Treffernamen und Rang allein belegen keine Antwort. Auch zwei passende Begriffe können zu einem Dokument führen, in dem die benötigte Angabe fehlt. |
 | Abfragen über alle laufenden oder beendeten Workflows (`findFirstWorkflows` mit Platzhalter) können einen Indexserver mit `OutOfMemoryError` lahmlegen. | Workflows nur zu einem Objekt (`setObjId`) oder per ID lesen. |
 | `findNextSords(searchId, idx, max, sordZ)` erwartet in `idx` den **absoluten** Startindex, nicht die Seitennummer. | Für eine Seite ab `n`: `findFirstSords(fi, 1, …)`, dann `findNextSords(id, n, max, …)`; `isMoreResults` der letzten Antwort sagt, ob es weitergeht. |
 | Die Trefferzahl einer Suche kommt nur mit `FindOptions.setEvalCount(true)` in `FindResult.getCount()`. | Erst zählen (eine Abfrage, Ergebnisgröße 1), dann entscheiden, ob seitenweises Lesen vertretbar ist. |
@@ -20,6 +22,8 @@ Was uns beim Bau dieses Servers begegnet ist, geprüft gegen einen Indexserver 2
 |---|---|
 | `checkoutDoc(objIdA, docIdVonB, …)` liefert **ohne Fehler das komplette Objekt B**, Sord und Datei. | Nie eine `docId` direkt ansprechen. Immer aus der Versionsliste des eigenen Objekts wählen und `sord.id` gegenprüfen. |
 | Versionsliste: Mit `docId null` kommt nur die aktuelle Version. | `checkoutDoc(objId, "-1", EditInfoC.mbSordDoc, LockC.NO)` liefert alle, neueste zuerst. Das Feld `version` ist oft leer, die Kennung ist die `docId`. |
+| `SordDetails.isFulltextDone()` kann trotz abrufbarem Volltext und erfolgreicher Suche `false` sein. | Auf IX 25.00 in einem Testarchiv nach der Aufnahme beobachtet. `isFulltext()` (Aufnahme) und `isFulltextDone()` (Verarbeitungskennzeichen) roh am Objekt zeigen. Weder Wartezeit noch aktuellen Indexstatus daraus ableiten. `Sord.getDetails()` kann bei fehlenden Daten ein leeres Objekt erzeugen. Mit `EditInfoC.mbSordDoc` die Details tatsächlich anfordern. [SordDetails](https://www.forum.elo.com/javadoc/ix/25/de/elo/ix/client/SordDetails.html) |
+| Die Volltextreferenz ist selbst ein `DocVersion`-Objekt. Felder wie Größe und Versions-ID sind dort unzuverlässig. | `getFulltextContent()` gehört zur einzelnen Dokumentversion. Laut [IX-API](https://www.forum.elo.com/javadoc/ix/25/de/elo/ix/client/DocVersion.html) sind nur URL, Endung, Inhaltstyp und Verschlüsselung gültig. Die URL kann Sitzungsdaten enthalten. Nur eine ausdrücklich angeforderte, begrenzte Probe laden, die Byte-Reihenfolge beachten und keine URL oder rohen Downloadfehler weitergeben. Die Sprache kommt ggf. von der Dokumentversion selbst. |
 | Weder `IDateIso` (Ablagedatum) noch `XDateIso` (Dokumentdatum) ändern sich mit einer neuen Version. | Neue Version über die aktuelle `docId` oder die `md5` der neuesten Version erkennen. |
 | `checkinSord`/`checkinDocEnd` mit `LockC.YES` heißt dort „entsperren", nicht „sperren". | Zum Entsperren nach einem Fehler: `checkinSord(sord, SordC.mbOnlyUnlock, LockC.YES)`. |
 | Zeitstempel der Versionen kommen in UTC. | Für die Anzeige umrechnen. |
@@ -153,6 +157,23 @@ Was uns beim Bau dieses Servers begegnet ist, geprüft gegen einen Indexserver 2
 | Unter Windows findet das `ssh` von Git Bash die Host-Aliase aus `%USERPROFILE%\.ssh\config` nicht (anderes Home). | Das OpenSSH von Windows nehmen (`System32\OpenSSH\ssh.exe`), wie `elo_ix_log`. |
 | Einspielskripte verketten mehrere Quelldateien mit `\n`. Die MD5 im Archiv passt nur zur selben Reihenfolge und demselben Trenner. | `elo_script_compare` mit `quellenListe` (liest `QUELLEN = [...]` aus dem Einspielskript) oder `quellen` in derselben Reihenfolge. |
 | Ein Skript in einem Paket außerhalb von `IndexServer Scripting Base` wird nie geladen, auch nicht nach dem Neuladen. | Verweis nach `IndexServer Scripting Base/_ALL/business_solutions` anlegen (`elo_reference_set`), dann neu laden. |
+
+## Grenzen der neuen Prüfungen in 0.21.0
+
+- **Zahlenfelder.** Bei Typ 3010 kann eine Suche mit `*57*` als `ELOIX:2000 Falscher Parameter: objKeys` scheitern. Die Maske angeben, einen exakten Wert wie `57,78` suchen oder über ein anderes Feld eingrenzen und die Betragsspalte prüfen.
+- **Erwähnungen.** Ein Name im Text oder eine GUID allein reicht nicht aus. Nur `@[Name (GUID)]` im Benutzerkommentar zählt. Antworten und tatsächliche Benachrichtigungen sind gesondert zu prüfen.
+- **Aufgabenansichten.** `EloJ.S.TaskView.<Name>` ist im Clientformat 4 mit ¶ unterteilt. Status ist der Workflow-Status. Die Feldfilter gehören zur gewählten Maske. Den Wert nicht bei geöffnetem Client überschreiben.
+- **Stapel.** Bei abgeschlossenen Vorgängen die beendete Workflow-Map verwenden. Quellversion und Hash vor dem Abgleich prüfen. Fast leere Seiten und ähnliche Vordrucke sind Hinweise für eine Sichtprüfung. Ein unklarer Upload rechtfertigt keinen weiteren Start.
+- **Skriptänderung.** Eine vorherige Einzelvorschau von `elo_ix_reload` mit einem geprüften Objekt passt nach dessen Versionswechsel nicht mehr. Die kombinierte Vorschau bindet die erwarteten neuen Bytes und prüft sie vor dem Neuladen. Andere, bereits geladene Änderungen führen zum Abbruch. Das Archiv hat keine gemeinsame Transaktion für Upload und Neuladen.
+- **Originale.** Gelöschte Einträge ausdrücklich bei der Ordnersuche prüfen. Keine Freigabe aus einem sichtbaren Titel ableiten. Im Export vermeidet der Präfix aus Objekt- und Versions-ID Kollisionen bei gleichen Titeln.
+
+## Testläufe mit registrierten Funktionen
+
+| Falle | Was stattdessen |
+|---|---|
+| Ein Map-Feld, das schon vor dem Aufruf gefüllt war, erfüllt „gefüllt“ sofort. | Bei `elo_wait` den alten Wert und Zwischenstände in `ungleich` nennen. `elo_test_run` nimmt einen über `map` gesetzten Anfangswert selbst aus. |
+| Eine Funktion, die eine Aufgabe nur einreiht, antwortet sofort. Das Ergebnis schreibt später ein anderer Prozess in die Map. | Nicht der Antwort der Funktion glauben, sondern auf das Feld warten, das der letzte Schritt setzt. |
+| Bricht ein Testlauf nach dem Ablegen ab, legt eine Wiederholung ein zweites Dokument an. | Die Antwort nennt immer die `id` und `abbruchBei`. Mit `elo_function_call` und `elo_wait` an diesem Dokument weiterarbeiten. |
 
 ## Rhino und Windows
 

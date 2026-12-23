@@ -233,3 +233,54 @@ tool("elo_script_compare",
                                      "sondern einen Einzelpatch auf diesen Stand: mit speichern holen, nur die gewollte Aenderung einbauen, elo_script_update mit erwartetMd5=\"" + st.md5 + "\".";
     return res;
   });
+
+function skriptErsetzen(text, liste) {
+  if (!(liste instanceof Array) || !liste.length || liste.length>10) fail("1 bis 10 Ersetzungen angeben.");
+  var stellen=liste.map(function (e) {
+    if (!e || typeof e.alt!=="string" || !e.alt || typeof e.neu!=="string" ||
+        e.alt.length>20000 || e.neu.length>20000 || e.alt===e.neu) fail("Literale, verschiedene Ersetzungen bis 20000 Zeichen angeben.");
+    var pos=text.indexOf(e.alt);
+    if (pos<0 || text.indexOf(e.alt,pos+1)>=0) fail("Jeder alte Abschnitt muss genau einmal in der Archivfassung stehen.");
+    return { start:pos, ende:pos+e.alt.length, neu:e.neu };
+  }).sort(function (a,b) { return b.start-a.start; });
+  var grenze=text.length;
+  stellen.forEach(function (s) {
+    if (s.ende>grenze) fail("Ersetzungen ueberlappen.");
+    text=text.substring(0,s.start)+s.neu+text.substring(s.ende);
+    grenze=s.start;
+  });
+  return text;
+}
+
+function ladeSignatur(komp) {
+  return JSON.stringify(Object.keys(komp.md5).sort().map(function (k) { return [k,komp.md5[k]]; }));
+}
+
+function skriptLaden(p,id,neueId,res) {
+  var r={ neuGeladen:false, hinweis:"Neue Version angelegt. Ladestand oder Version abweichend, kein Neuladen." };
+  try {
+    if (!neueId || neueId===res.vorherigeVersionId || res.neueVersionId!==neueId || res.md5!==p.md5Neu) return r;
+    var ix=ixSkriptLesen(id), komp=ixKompiliert();
+    if (ix.md5!==p.md5Neu || JSON.stringify(ix.ueber)!==p.orte || ladeSignatur(komp)!==p.ladestand ||
+        S(dokumentVersion({objekt:id}).doc.getId())!==neueId) return r;
+    r.neuGeladen=null;
+    ELO.ix().reloadScripts();
+    r.neuGeladen=true;
+    var nach=ixKompiliert();
+    r.aktuell=nach.md5[id]===p.md5Neu;
+    delete komp.md5[id]; delete nach.md5[id];
+    r.andereGeladeneGeaendert=ladeSignatur(komp)!==ladeSignatur(nach);
+    r.hinweis=r.aktuell && !r.andereGeladeneGeaendert ? "Ladestand geprueft." : "Abweichung. IX-Log pruefen.";
+  } catch (e) { r.hinweis="Version angelegt. Ladestand unklar. Nicht wiederholen, IX-Log pruefen."; }
+  return r;
+}
+
+tool("elo_script_patch","Einzelne literale, eindeutige Ersetzungen auf der Archivfassung eines JavaScripts unter Administration. Syntax und Diff vor Freigabe. Alte Version bleibt erhalten.",
+  { objekt:P_OBJ, kommentar:{type:"string"}, erwartetMd5:{type:"string"}, ixNeuLaden:{type:"boolean"},
+    ersetzungen:{ type:"array",minItems:1,maxItems:10,items:{type:"object",properties:{alt:{type:"string"},neu:{type:"string"}},required:["alt","neu"],additionalProperties:false} }, token:P_TOKEN },
+  ["objekt","kommentar","erwartetMd5","ersetzungen"], function (a) {
+    bauenPruefen();
+    if (!/^[0-9a-f]{32}$/i.test(S(a.erwartetMd5)) || !(a.ersetzungen instanceof Array)) fail("erwartetMd5 aus elo_script_compare und ersetzungen angeben.");
+    if (a.datei!==undefined || a.quellen!==undefined || a.inhalt!==undefined || a.quellenListe!==undefined) fail("Nur Ersetzungen auf der Archivfassung.");
+    return zweiSchritte("elo_script_patch",a,function () { return skriptPlan(a,a.ersetzungen); },skriptAusfuehren);
+  },3);

@@ -48,8 +48,9 @@ function argsKey(a) {
 function zweiSchritte(name, a, pruefen, ausfuehren) {
   var st = HANDLERS[name] ? HANDLERS[name].stufe : 2;
   if (!stufeFrei(st)) fail("Werkzeug " + name + freischaltHinweis(st));
-  var plan = pruefen(a), key = argsKey(a);
+  var plan, key = argsKey(a);
   if (!a.token) {
+    plan = pruefen(a);
     var tok = S(java.util.UUID.randomUUID()).substring(0, 13);
     for (var t in PENDING) if (PENDING[t].ablauf < java.lang.System.currentTimeMillis()) delete PENDING[t];
     PENDING[tok] = { name: name, key: key, fp: plan.fp, ablauf: java.lang.System.currentTimeMillis() + TOKEN_MS };
@@ -61,11 +62,20 @@ function zweiSchritte(name, a, pruefen, ausfuehren) {
   if (!p) fail("token unbekannt oder schon benutzt. Bitte neue Vorschau holen (Aufruf ohne token).");
   if (p.ablauf < java.lang.System.currentTimeMillis()) fail("token abgelaufen. Bitte neue Vorschau holen.");
   if (p.name !== name || p.key !== key) fail("Argumente weichen von der Vorschau ab. Bitte neue Vorschau holen.");
+  plan = pruefen(a);
+  if (p.ablauf < java.lang.System.currentTimeMillis()) fail("token abgelaufen. Bitte neue Vorschau holen.");
   if (p.fp !== plan.fp) fail("Das Objekt hat sich seit der Vorschau geaendert. Bitte neue Vorschau holen.");
   var res;
+  if (name === "elo_script_patch" || name === "elo_script_update" || name === "elo_create_folders" || name === "elo_export_originals") {
+    try { res = ausfuehren(plan); }
+    catch (e) { protokoll({ werkzeug:name, status:"abgebrochen oder unklar" }); throw e; }
+    protokoll({ werkzeug:name, objekt:res.id || plan.eltern, version:res.neueVersionId, ordner:res.angelegt,
+      vollstaendig:res.vollstaendig, anzahl:res.anzahl, neuGeladen:res.ladestand && res.ladestand.neuGeladen });
+    return { modus:"ausgefuehrt", archiv:ARCHIV_NAME || undefined, ergebnis:res };
+  }
   try { res = ausfuehren(plan); }
   catch (e) { protokoll({ werkzeug: name, argumente: JSON.parse(key), fehler: errText(e) }); throw e; }
-  protokoll({ werkzeug: name, argumente: JSON.parse(key), ergebnis: res });
+  protokoll({ werkzeug: name, argumente: JSON.parse(key), ergebnis: plan.fuersProtokoll ? plan.fuersProtokoll(res) : res });
   return { modus: "ausgefuehrt", archiv: ARCHIV_NAME || undefined, ergebnis: res };
 }
 
@@ -245,6 +255,37 @@ tool("elo_create_folder", "Legt einen Ordner an (zweistufig: Vorschau, dann mit 
     });
   }, 2);
 
+/* Auch von elo_test_run benutzt: Plan pruefen und Dokument anlegen. */
+function dokumentPlan(a) {
+  var ordner = ordnerPruefen(a.ordner), d = lokaleDatei(a.datei), name = trim(a.name) || d.name, warn = [];
+  var maske = trim(a.maske) || "0";
+  if (!maskOf(maske).getDetails().isDocumentMask()) fail("Maske " + maske + " ist keine Dokumentmaske (ELO wuerde das erst bei der naechsten Version ablehnen).");
+  var kommentar = trim(a.kommentar) || "abgelegt ueber ELO-MCP";
+  if (kommentar.length > 64) fail("Versionskommentar hoechstens 64 Zeichen.");
+  var felder = pruefeFelder(maske, a.felder, warn), gesetzt = {};
+  for (var i = 0; i < felder.length; i++) if (felder[i].wert !== "") gesetzt[felder[i].key] = true;
+  var gleich = namensgleiche(ordner.getId(), name);
+  if (gleich.length) warn.push("Im Ordner gibt es schon '" + name + "' (" + gleich.join(", ") + "). Fuer eine neue Version elo_new_version nehmen.");
+  var pf = pflichtFehlt(maske, gesetzt); if (pf.length) warn.push("Pflichtfelder leer: " + pf.join(", "));
+  if (!d.ext) warn.push("Datei ohne Endung.");
+  return { vorschau: { aktion: "Dokument ablegen", in: pathOf(ordner) + "/" + S(ordner.getName()) + " [" + S(ordner.getId()) + "]", name: name,
+                       maske: S(maskOf(maske).getName()), datei: S(d.file.getAbsolutePath()), bytes: d.bytes, endung: d.ext, kommentar: kommentar, felder: felderVorschau(felder) },
+           warnungen: warn, fp: S(ordner.getId()) + "|" + gleich.join(",") + "|" + d.md5, ordner: ordner, datei: d, name: name, maske: maske, felder: felder, kommentar: kommentar };
+}
+
+function dokumentAnlegen(p) {
+  var ed = ELO.ix().createDoc(S(p.ordner.getId()), S(p.maske), null, IXC.EditInfoC.mbSordDoc), s = ed.getSord();
+  s.setName(p.name); setzeFelder(s, p.felder);
+  var dv = new IXC.DocVersion(); dv.setExt(p.datei.ext); dv.setComment(p.kommentar);
+  var arr = java.lang.reflect.Array.newInstance(java.lang.Class.forName("de.elo.ix.client.DocVersion"), 1); arr[0] = dv;
+  var doc = ed.getDocument(); doc.setDocs(arr);
+  doc = ELO.ix().checkinDocBegin(doc);
+  doc.getDocs()[0].setUploadResult(ELO.connect().upload(doc.getDocs()[0].getUrl(), p.datei.file));
+  doc = ELO.ix().checkinDocEnd(s, IXC.SordC.mbAll, doc, IXC.LockC.NO);
+  var id = S(doc.getObjId());
+  return { id: id, name: p.name, versionId: S(doc.getDocs()[0].getId()), link: link(sordOf(id)) };
+}
+
 tool("elo_create_document", "Legt eine lokale Datei als neues Dokument in einem Ordner ab (zweistufig). Maske muss eine Dokumentmaske sein.",
   { ordner: { type: "string", description: "Zielordner (ID, GUID oder Pfad)" },
     datei: { type: "string", description: "Vollstaendiger lokaler Dateipfad, z. B. C:\\Users\\...\\Rechnung.pdf" },
@@ -252,33 +293,7 @@ tool("elo_create_document", "Legt eine lokale Datei als neues Dokument in einem 
     maske: { type: "string", description: "Dokumentmaske (Name oder ID), Standard 0 (Freie Eingabe)" },
     felder: P_FELDER, kommentar: { type: "string", description: "Versionskommentar (max. 64 Zeichen)" }, token: P_TOKEN },
   ["ordner", "datei"], function (a) {
-    return zweiSchritte("elo_create_document", a, function () {
-      var ordner = ordnerPruefen(a.ordner), d = lokaleDatei(a.datei), name = trim(a.name) || d.name, warn = [];
-      var maske = trim(a.maske) || "0";
-      if (!maskOf(maske).getDetails().isDocumentMask()) fail("Maske " + maske + " ist keine Dokumentmaske (ELO wuerde das erst bei der naechsten Version ablehnen).");
-      var kommentar = trim(a.kommentar) || "abgelegt ueber ELO-MCP";
-      if (kommentar.length > 64) fail("Versionskommentar hoechstens 64 Zeichen.");
-      var felder = pruefeFelder(maske, a.felder, warn), gesetzt = {};
-      for (var i = 0; i < felder.length; i++) if (felder[i].wert !== "") gesetzt[felder[i].key] = true;
-      var gleich = namensgleiche(ordner.getId(), name);
-      if (gleich.length) warn.push("Im Ordner gibt es schon '" + name + "' (" + gleich.join(", ") + "). Fuer eine neue Version elo_new_version nehmen.");
-      var pf = pflichtFehlt(maske, gesetzt); if (pf.length) warn.push("Pflichtfelder leer: " + pf.join(", "));
-      if (!d.ext) warn.push("Datei ohne Endung.");
-      return { vorschau: { aktion: "Dokument ablegen", in: pathOf(ordner) + "/" + S(ordner.getName()) + " [" + S(ordner.getId()) + "]", name: name,
-                           maske: S(maskOf(maske).getName()), datei: S(d.file.getAbsolutePath()), bytes: d.bytes, endung: d.ext, kommentar: kommentar, felder: felderVorschau(felder) },
-               warnungen: warn, fp: S(ordner.getId()) + "|" + gleich.join(",") + "|" + d.md5, ordner: ordner, datei: d, name: name, maske: maske, felder: felder, kommentar: kommentar };
-    }, function (p) {
-      var ed = ELO.ix().createDoc(S(p.ordner.getId()), S(p.maske), null, IXC.EditInfoC.mbSordDoc), s = ed.getSord();
-      s.setName(p.name); setzeFelder(s, p.felder);
-      var dv = new IXC.DocVersion(); dv.setExt(p.datei.ext); dv.setComment(p.kommentar);
-      var arr = java.lang.reflect.Array.newInstance(java.lang.Class.forName("de.elo.ix.client.DocVersion"), 1); arr[0] = dv;
-      var doc = ed.getDocument(); doc.setDocs(arr);
-      doc = ELO.ix().checkinDocBegin(doc);
-      doc.getDocs()[0].setUploadResult(ELO.connect().upload(doc.getDocs()[0].getUrl(), p.datei.file));
-      doc = ELO.ix().checkinDocEnd(s, IXC.SordC.mbAll, doc, IXC.LockC.NO);
-      var id = S(doc.getObjId());
-      return { id: id, name: p.name, versionId: S(doc.getDocs()[0].getId()), link: link(sordOf(id)) };
-    });
+    return zweiSchritte("elo_create_document", a, function () { return dokumentPlan(a); }, dokumentAnlegen);
   }, 2);
 
 tool("elo_new_version", "Legt eine lokale Datei als neue Version auf ein vorhandenes Dokument (zweistufig). Die alte Version bleibt erhalten.",
@@ -550,3 +565,87 @@ tool("elo_forward_task",
       return { workflowId: S(p.flowId), weitergeleitet: S(p.nodeId), jetztAktiv: akt };
     });
   }, 2);
+
+/* Stufe 3: genau eine Aufnahmeoption. Nie fulltextDone setzen oder eine Neuindizierung starten. */
+function volltextStand(s, version) {
+  if (s.isDeleted() || isFolder(s) || S(s.getDoc()) !== version) fail("Dokument geloescht oder Arbeitsversion geaendert.");
+  var zugriff = Number(s.getAccess()), erforderlich = IXC.AccessC.LUR_READ | IXC.AccessC.LUR_WRITE;
+  if ((zugriff & erforderlich) !== erforderlich) fail("Lesen und Schreiben am Dokument erforderlich.");
+  if (s.getDetails().isFulltext()) fail("Aufnahme bereits eingeschaltet.");
+  return JSON.stringify([S(s.getId()), S(s.getGuid()), S(s.getName()), S(s.getParentId()), version,
+    S(s.getTStamp()), S(s.getTStampAcl()), zugriff, !!s.getDetails().isFulltextDone()]);
+}
+
+tool("elo_fulltext_enable", "Volltextaufnahme eines einzelnen Dokuments einschalten. Stufe 3, erwartete Arbeitsversion, Sicherung und Ruecklesen. Keine Aenderung von fulltextDone.",
+  { objekt: P_OBJ, versionId:{type:"string"}, token:P_TOKEN }, ["objekt","versionId"], function (a) {
+    return zweiSchritte("elo_fulltext_enable",a,function () {
+      var id=pruefId(a.objekt), ver=pruefId(a.versionId), v=dokumentVersion({objekt:id}), s=v.sord;
+      if (S(v.doc.getId()) !== ver || v.doc.getEncryptionSet()) fail("Arbeitsversion weicht ab oder ist verschluesselt.");
+      if (S(s.getLockName()) || S(s.getLockNameDoc()) || S(s.getLockNameSord())) fail("Dokument gesperrt.");
+      var fp=volltextStand(s,ver);
+      var vorschau={ id:id, name:S(s.getName()), pfad:pathOf(s), versionId:ver, fulltextBisher:false, fulltextNeu:true,
+        fulltextDoneUnveraendert:!!s.getDetails().isFulltextDone() };
+      return { vorschau:vorschau, fp:fp, warnungen:["Die Aufnahme kann den Inhalt durchsuchbar machen. Keine Garantie fuer den Zeitpunkt."] };
+    },function (p) {
+      var id=p.vorschau.id, ver=p.vorschau.versionId;
+      var sicherung=jsonSichern("volltext-"+id+"-vorher",{ id:id, versionId:ver, fulltext:false, fulltextDone:p.vorschau.fulltextDoneUnveraendert });
+      var s=ELO.ix().checkoutSord(id,IXC.EditInfoC.mbSord,IXC.LockC.YES).getSord();
+      try {
+        if (volltextStand(s,ver)!==p.fp) fail("Aenderung vor der Sperre erkannt.");
+        var details=s.getDetails(); details.setFulltext(true); s.setDetails(details);
+        ELO.ix().checkinSord(s,new IXC.SordZ(IXC.SordC.mbDetails),IXC.LockC.YES);
+      } catch(e) { unlockSord(id); throw e; }
+      var v=dokumentVersion({objekt:id}), aktiv=!!v.sord.getDetails().isFulltext(), stabil=S(v.doc.getId())===ver;
+      return { id:id, fulltext:aktiv, versionStabil:stabil, geprueft:aktiv && stabil, sicherungVorher:sicherung,
+        hinweis:"Suchbarkeit spaeter separat mit elo_search_check pruefen." };
+    });
+  },3);
+
+/* Eine Vorschau fuer die ganze Liste. Keine stillen Teilwiederholungen. */
+tool("elo_create_folders", "Bis 20 Ordner unter demselben Elternordner mit einer Maske und eigenen Feldern. Zweistufig, Abbruch beim ersten Fehler, keine automatische Wiederholung.",
+  { eltern:P_OBJ, maske:{type:"string"}, ordner:{type:"array",minItems:1,maxItems:20,items:{type:"object",properties:{
+    name:{type:"string"},felder:P_FELDER},required:["name"],additionalProperties:false}}, token:P_TOKEN },
+  ["eltern","maske","ordner"], function (a) {
+    return zweiSchritte("elo_create_folders",a,function () {
+      if (!(a.ordner instanceof Array) || !a.ordner.length || a.ordner.length>20 || !trim(a.maske)) fail("Eine Ordnermaske und 1 bis 20 Ordner angeben.");
+      var parent=ordnerPruefen(a.eltern), id=S(parent.getId()), warn=[], namen=[], liste=[], vorschau=[];
+      if (parent.isDeleted()) fail("Elternordner geloescht.");
+      delete maskObjCache[S(a.maske)];
+      var maske=maskOf(a.maske);
+      if (!maske.getDetails().isFolderMask()) fail("Ordnermaske erforderlich.");
+      a.ordner.forEach(function (o) {
+        var name=trim(o && o.name), key=name.toLowerCase();
+        if (!name || name.length>128 || /[\\/*?%\x00-\x1f]/.test(name) || namen.indexOf(key)>=0) fail("Unzulaessiger oder doppelter Ordnername.");
+        namen.push(key);
+        if (namen.length>1) warte(150);
+        if (namensgleiche(id,name).length) fail("Gleichnamiger Eintrag bereits vorhanden.");
+        var felder=pruefeFelder(a.maske,o.felder,warn), gesetzt={};
+        felder.forEach(function (f) { if (f.wert!=="") gesetzt[f.key]=true; });
+        if (pflichtFehlt(a.maske,gesetzt).length) fail("Pflichtfelder fehlen bei Ordner "+namen.length+".");
+        liste.push({ name:name, felder:felder }); vorschau.push({ name:name, felder:felderVorschau(felder) });
+      });
+      var vor={ eltern:id, pfad:pathOf(parent)+"/"+S(parent.getName()), maske:S(maske.getName()), ordner:vorschau };
+      warn.push("Keine Transaktion: bereits erstellte Ordner bleiben bei Abbruch bestehen.");
+      return { vorschau:vor, warnungen:warn, eltern:id, maske:S(maske.getId()), liste:liste,
+        fp:JSON.stringify([vor,fpMaske(maske),S(parent.getTStamp()),S(parent.getTStampAcl())]) };
+    },function (p) {
+      var stand=jsonSichern("ordner-"+p.eltern+"-vorher",{ eltern:p.eltern, maske:p.maske, namen:p.liste.map(function (o) { return o.name; }), vorhanden:0 });
+      var res={ sicherungVorher:stand, angelegt:[], vollstaendig:false };
+      for (var i=0;i<p.liste.length;i++) {
+        var o=p.liste[i];
+        try {
+          if (i) warte(200);
+          if (namensgleiche(p.eltern,o.name).length) fail("Namenskonflikt");
+          var s=ELO.ix().createSord(p.eltern,p.maske,IXC.EditInfoC.mbSord).getSord();
+          s.setName(o.name); setzeFelder(s,o.felder);
+          var id=S(ELO.ix().checkinSord(s,IXC.SordC.mbAll,IXC.LockC.NO));
+          res.angelegt.push(id);
+          var nach=sordOf(id);
+          if (!isFolder(nach) || S(nach.getParentId())!==p.eltern || S(nach.getMask())!==p.maske || S(nach.getName())!==o.name)
+            fail("Abweichung");
+          o.felder.forEach(function(f) { if (S(ersterWert(nach,f.key))!==f.wert) fail("Feldabweichung"); });
+        } catch(e) { res.abbruchBei=i+1; res.hinweis="Stand und angelegte IDs pruefen. Nicht blind wiederholen."; return res; }
+      }
+      res.vollstaendig=true; return res;
+    });
+  },2);

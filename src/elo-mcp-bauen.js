@@ -495,19 +495,28 @@ tool("elo_script_update",
   { objekt: P_OBJ, inhalt: { type: "string", description: "Neuer vollstaendiger Inhalt (Text)" },
     datei: { type: "string", description: "Alternativ: lokale Datei mit dem neuen Inhalt" },
     quellen: P_QUELLEN, quellenListe: P_QUELLENLISTE, trenner: P_TRENNER,
+    ixNeuLaden: { type:"boolean", description:"Optional im Test: anschliessend alle IX-Skripte neu laden, mit gemeinsamer Vorschau und Ladekontrolle" },
     erwartetMd5: { type: "string", description: "Optional: MD5 der aktuellen Archiv-Version, wie elo_script_compare sie zeigt. Weicht der Stand ab (jemand hat dazwischen eingespielt), wird abgelehnt" },
     kommentar: { type: "string", description: "Versionskommentar, Pflicht, max. 64 Zeichen" }, token: P_TOKEN },
   ["objekt", "kommentar"], function (a) {
     bauenPruefen();
-    return zweiSchritte("elo_script_update", a, function () {
+    return zweiSchritte("elo_script_update", a, function () { return skriptPlan(a); }, skriptAusfuehren);
+  }, 3);
+
+function skriptPlan(a, ersetzungen) {
       var st = skriptStand(a.objekt), s = st.sord, akt = st.akt;
       var pfad = unterAdministration(s) + "/" + S(s.getName());
       var kommentar = trim(a.kommentar); if (!kommentar) fail("kommentar ist Pflicht."); if (kommentar.length > 64) fail("Versionskommentar hoechstens 64 Zeichen.");
       if (S(s.getLockName())) fail("Dokument ist gesperrt von " + S(s.getLockName()) + ".");
       if (trim(a.erwartetMd5) && trim(a.erwartetMd5).toUpperCase() !== st.md5)
         fail("Archiv-Stand ist nicht der erwartete: MD5 jetzt " + st.md5 + ", erwartet " + trim(a.erwartetMd5).toUpperCase() + " (Version " + S(akt.getId()) + " vom " + S(akt.getCreateDateIso()) + " von " + S(akt.getOwnerName()) + "). Neu vergleichen (elo_script_compare).");
-      var q = quellenLesen(a), neu, bytes = null;
-      if (q) { if (a.inhalt !== undefined || a.datei) fail("Entweder inhalt, datei oder quellen/quellenListe."); neu = q.text; bytes = q.bytes; }
+      var q = ersetzungen ? null : quellenLesen(a), neu, bytes = null;
+      if (ersetzungen) {
+        if (S(akt.getExt()).toLowerCase() !== "js") fail("Einzelpatch nur fuer JavaScript.");
+        neu = skriptErsetzen(st.text, ersetzungen);
+        bytes = textBytes(neu, st.charset, st.bom);
+        if (dekodiere(bytes).text !== neu) fail("Zeichensatz nicht verlustfrei.");
+      } else if (q) { if (a.inhalt !== undefined || a.datei) fail("Entweder inhalt, datei oder quellen/quellenListe."); neu = q.text; bytes = q.bytes; }
       else neu = inhaltLesen(a);
       if (bytes ? md5Hex(bytes) === st.md5 : neu === st.text) fail("Inhalt ist identisch mit der aktuellen Version (MD5 " + st.md5 + ").");
       var chk = pruefeSkript(neu, akt.getExt(), pfad);
@@ -518,18 +527,34 @@ tool("elo_script_update",
       if (!trim(a.erwartetMd5)) warn.push("Ohne erwartetMd5: Es gilt der Stand dieser Vorschau (MD5 " + st.md5 + "). Liegt das Archiv bewusst hinter dem Test, nur einen Einzelpatch auf diesen Stand einspielen, nicht die lokalen Quellen.");
       if (!testArchiv()) warn.unshift("ACHTUNG: Archiv '" + (ARCHIV_NAME || "ohne Namen") + "' ist kein Testarchiv (Produktiv).");
       var md5Neu = bytes ? md5Hex(bytes) : md5Hex(textBytes(neu, st.charset, st.bom));
-      return { vorschau: { aktion: "Skript/Regel/Formular aktualisieren", objekt: S(s.getName()) + " [" + S(s.getId()) + "]", pfad: pfad, art: chk.art,
-                           kommentar: kommentar, quelle: q ? (q.dateien.length + " Datei(en): " + q.dateien.map(function (d) { return d.pfad; }).join(", ")) : (a.datei ? S(a.datei) : "inhalt"),
+      var plan = { vorschau: { aktion: ersetzungen ? "Skript patchen" : "Skript/Regel/Formular aktualisieren", objekt: S(s.getName()) + " [" + S(s.getId()) + "]", pfad: pfad, art: chk.art,
+                           kommentar: kommentar, quelle: ersetzungen ? "Archiv und Ersetzungen" : q ? (q.dateien.length + " Datei(en): " + q.dateien.map(function (d) { return d.pfad; }).join(", ")) : (a.datei ? S(a.datei) : "inhalt"),
                            bisher: { versionId: S(akt.getId()), angelegt: S(akt.getCreateDateIso()), md5: st.md5, bytes: st.bytes.length },
                            neu: { md5: md5Neu, bytes: bytes ? bytes.length : textBytes(neu, st.charset, st.bom).length },
                            aenderung: zeilenVergleich(st.text, neu) },
-               warnungen: warn, fp: fingerprintSord(s) + "|" + S(akt.getId()) + "|" + st.md5, sord: s, akt: akt, neu: neu, bytes: bytes, alt: st, kommentar: kommentar, md5Neu: md5Neu };
-    }, function (p) {
+               warnungen: warn, fp: fingerprintSord(s) + "|" + S(akt.getId()) + "|" + st.md5 + "|" + md5Neu + "|" + pfad, sord: s, akt: akt, neu: neu, bytes: bytes, alt: st, kommentar: kommentar, md5Neu: md5Neu };
+      if (a.ixNeuLaden === true) {
+        if (!testArchiv() || !/^test$/i.test(ARCHIV_NAME || trim(java.lang.System.getenv("ELO_MCP_ARCHIV"))) || chk.art !== "JavaScript")
+          fail("Gemeinsames Laden nur fuer IX-JavaScript im ausdruecklich Test genannten Archiv.");
+        var ix = ixSkriptLesen(S(s.getId())), komp = ixKompiliert();
+        if (!ix.ueber.length || ix.md5 !== st.md5 || ixStand(ix,komp) !== "aktuell geladen") fail("IX-Skript nicht eindeutig aktuell geladen.");
+        plan.vorschau.ixNeuLaden = { umfang:"Alle IX-Skripte", geladen:komp.anzahl, vorher:ix.md5, erwartet:md5Neu };
+        plan.warnungen.push("Archivweites Neuladen kann Funktionen unterbrechen. Fremde, noch nicht geladene Aenderungen anderer Dokumente sind nicht erkennbar.");
+        plan.ladestand = ladeSignatur(komp);
+        plan.fp += "|" + plan.ladestand + "|" + JSON.stringify(ix.ueber);
+        plan.orte = JSON.stringify(ix.ueber);
+      }
+      return plan;
+}
+
+function skriptAusfuehren(p) {
       var id = S(p.sord.getId()), f = p.bytes ? tempBytes(p.bytes, S(p.akt.getExt())) : tempDatei(p.neu, p.alt.charset, p.alt.bom, S(p.akt.getExt()));
-      var neueId;
+      var neueId, bisherigeId = S(p.akt.getId());
       try {
         var ed = ELO.ix().checkoutDoc(id, null, IXC.EditInfoC.mbAll, IXC.LockC.YES);
         try {
+          if (S(ed.getSord().getDoc()) !== S(p.akt.getId()) || ed.getSord().isDeleted()) fail("Arbeitsversion vor der Sperre geaendert.");
+          if (p.ladestand && ladeSignatur(ixKompiliert()) !== p.ladestand) fail("IX-Ladestand geaendert.");
           var dv = new IXC.DocVersion(); dv.setExt(S(p.akt.getExt())); dv.setComment(p.kommentar); dv.setPathId(p.akt.getPathId());
           var arr = java.lang.reflect.Array.newInstance(java.lang.Class.forName("de.elo.ix.client.DocVersion"), 1); arr[0] = dv;
           var doc = ed.getDocument(); doc.setDocs(arr);
@@ -543,11 +568,15 @@ tool("elo_script_update",
       var v = versionsOf(id), akt = null;
       for (var i = 0; i < v.docs.length; i++) if (v.docs[i].isWorkVersion()) akt = v.docs[i];
       var md5Elo = akt ? S(akt.getMd5()).toUpperCase() : "";
-      return { id: id, name: S(p.sord.getName()), neueVersionId: akt ? S(akt.getId()) : neueId, vorherigeVersionId: S(p.akt.getId()),
+      var ergebnis = { id: id, name: S(p.sord.getName()), neueVersionId: akt ? S(akt.getId()) : neueId, vorherigeVersionId: bisherigeId,
                md5: md5Elo, md5Erwartet: p.md5Neu, rueckgelesen: md5Elo === p.md5Neu ? "ok, MD5 wie hochgeladen" : "ABWEICHUNG: MD5 laut ELO " + md5Elo + ", hochgeladen " + p.md5Neu,
                danach: nachArbeit(pathOf(p.sord)) };
-    });
-  }, 3);
+      if (p.ladestand) {
+        delete ergebnis.danach;
+        ergebnis.ladestand = skriptLaden(p, id, neueId, ergebnis);
+      }
+      return ergebnis;
+}
 
 tool("elo_script_create",
   "Legt ein neues Skript-, Regel- oder Formulardokument in einem Ordner unter Administration an (zweistufig). Maske, Rechte, Typ und Endung kommen von einem Geschwisterdokument, sonst angeben. Gleiche Pruefungen wie elo_script_update. Nur mit -Bauen.",

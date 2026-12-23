@@ -6,7 +6,7 @@
 
 [![Getestet mit ELO 25](https://img.shields.io/badge/getestet%20mit-ELO%2025%20(IX%2025.00)-0067b8)](#voraussetzungen)
 [![MCP stdio](https://img.shields.io/badge/MCP-stdio-6f42c1)](https://modelcontextprotocol.io/)
-[![68 Werkzeuge](https://img.shields.io/badge/Werkzeuge-68-2ea44f)](#werkzeuge)
+[![84 Werkzeuge](https://img.shields.io/badge/Werkzeuge-84-2ea44f)](#werkzeuge)
 [![Vorschau und Token](https://img.shields.io/badge/Schreiben-Vorschau%20%2B%20Token-e36209)](#sicherheit)
 <br>
 [![Windows](https://img.shields.io/badge/Plattform-Windows-0078d4)](#voraussetzungen)
@@ -91,6 +91,7 @@ Alle Schalter stehen hinter dem Skriptpfad in der Client-Konfiguration.
 | `-IxUrl <url>` | IX-URL des ELO-Servers (Pflicht, alternativ Umgebungsvariable `ELO_IX_URL`) |
 | `-Schreiben` | Stufe 2 freischalten: ablegen, neue Version, Indexfelder, Map-Felder, Feed-Kommentar, Workflow starten, Aufgabe weiterleiten, Vorgänge beenden, Verweise anlegen und entfernen, verschieben |
 | `-Bauen` | Stufe 3 freischalten: Workflow-Vorlagen, Skripte, ELOas-Regeln, Formularseiten, Verschlagwortungsmasken, als gelöscht markieren und wiederherstellen. **Am besten nur gegen ein Testarchiv.** |
+| `-OriginalExportKonto`, `-OriginalExportZiel` | Zusätzliche Freigabe für eine Konto-ID und ein festes lokales Verzeichnis. Nur zusammen mit `-Bauen`. Zweites Archiv separat mit Suffix `2`. Standard gesperrt. |
 | `-CredentialFile <pfad>` | andere Zugangsdaten, z. B. ein zweites Konto für das Testarchiv. Standard `%LOCALAPPDATA%\elo-mcp\elo-credential.xml` |
 | `-ClientDir <pfad>` | Ordner des ELO Client bzw. ELO Java Client, wenn er nicht unter `Programme` liegt |
 | `-Archiv "<name>"` | Name des Archivs in den Hinweisen an die KI, z. B. `"der Muster GmbH (Test)"` |
@@ -167,14 +168,25 @@ Registrierte Funktionen, die nur lesen (Prüfungen, Abfragen eigener Lösungen),
 
 | Werkzeug | Zweck |
 |---|---|
-| `elo_whoami` | Konto, Server, IX-Version, freigeschaltete Stufen |
-| `elo_search` | iSearch über Titel, Volltext und Indexfelder, optional auf einen Ordner samt Unterordnern begrenzt, höchstens 50 Treffer |
-| `elo_find_by_fields` | Datenbanksuche über Maske und Indexfelder, Platzhalter `*`. Ohne Feld oder Namen abgelehnt. Seitenweise mit `ab` (bis 5000), `gesamt` zählt alle Treffer, `spalten` grenzt die gezeigten Indexfelder ein, `mapFelder` zeigt bis zu 10 Map-Felder je Treffer |
+| `elo_whoami` | Konto, Server, IX-Version, freigeschaltete Stufen und `ixLogKonfiguriert` für das ausgewählte Archiv. Keine Prüfung der SSH-Verbindung. |
+| `elo_search_check` | Bis fünf explizite Volltextproben im selben Ordner und Konto. Meldet Rang unter den ersten 20 Treffern, Aufnahme, Referenz, Arbeitsversion und Suchgrenzen. |
+| `elo_wait` | Auf exakten Wert eines Indexfelds oder Namen direkt in einem Ordner warten (bis zehn Versuche und 30 Sekunden), oder mit `mapFeld` auf ein Map-Feld (bis 120 Sekunden): genauer `wert`, sonst „gefüllt“, wobei `ungleich` Zwischenstände ausnimmt. `ausgabe` gibt danach Indexfelder und Map mit. Laufende IX-Anfragen kommen zum Wartebudget hinzu. |
+| `elo_workflow_overview` | Bis zehn sichtbare Vorlagen je Seite, je 50 aktive Vorgänge mit IDs. Keine globale Suche. Ad-hoc-Vorgänge sind nicht abgedeckt. |
+| `elo_folder_overview` | Bis 25 direkte Unterordner mit Pfad, Dokumentanzahl und gleichen Titeln. Je 300 Einträge. Gleiche Namen sind kein Dublettennachweis. |
+| `elo_feed_mentions` | Eigene strukturierte Erwähnungen unter einem Ordner, optional `verfasser`, `von`, `bis`. Bis zehn iSearch-Kandidaten mit je 50 Kommentaren. Keine Antworten. |
+| `elo_task_views` | Aufgabenansichten des eigenen oder eines ausdrücklich gewählten Kontos, Format 4 des ELO Client. Workflow-Status und Indexfelder getrennt. |
+| `elo_pdf_page` | Eine Seite als MCP-Bild im Chat. `objekt` und `seite` ab 1, optional `versionId`. Kein lokaler Export. |
+| `elo_pdf_sample` | Zeigt die verwendeten Seiten einer simulierten Text- und Bildauswahl ohne Textausgabe, OCR oder KI-Versand. |
+| `elo_pdf_overlap` | Die letzten und ersten acht Seiten zweier PDFs per Grauwertvergleich auf Überlappungen prüfen. Nur Verdachtsfälle. |
+| `elo_pdf_audit` | Ein Original mit einem nummerierten JSON-Protokoll in der Objekt-Map und optional einem beendeten Workflow vergleichen. Nur Ergebniszahlen und Prüfmerkmale. |
+| `elo_search` | iSearch über Titel, Volltext und Indexfelder, optional auf einen Ordner samt Unterordnern begrenzt, höchstens 50 Treffer. Gibt Suchbereiche, bei Ordnerfilter die Ordner-ID und bei leeren Volltextsuchen einen Prüfhinweis zurück |
+| `elo_find_by_fields` | Datenbanksuche über Maske und Indexfelder. Bei angegebener Maske werden Platzhalter in Zahlenfeldern abgewiesen. Ohne Feld oder Namen abgelehnt. Seitenweise mit `ab` (bis 5000), `gesamt` zählt alle Treffer, `spalten` grenzt die gezeigten Indexfelder ein, `mapFelder` zeigt bis zu 10 Map-Felder je Treffer |
 | `elo_count` | Zählt Objekte einer Maske, nur Zahlen: ohne `gruppe` eine Zählabfrage, mit `gruppe` (ein oder zwei Felder) Anzahl je Wert bzw. Wertepaar, mit `gefuellt` je Gruppe die Zahl gefüllter Felder. Liest dafür in Seiten zu 200 mit Pause, höchstens 5000 Objekte; eine Zählabfrage vorher lehnt größere Mengen ab |
 | `elo_list` | Ordnerinhalt, eine Ebene, höchstens 300 |
 | `elo_get_object` | Metadaten, Indexfelder mit Bezeichnung, Farbe, Pfad, aktuelle Version, `elodms://`-Link |
 | `elo_get_versions` | Versionsliste, neueste zuerst |
-| `elo_get_text` | Text aus PDF (mit Textebene), DOCX, XLSX, PPTX, XLS, EML und Textdateien, höchstens 50.000 Zeichen je Aufruf, Weiterlesen mit `abZeichen` |
+| `elo_get_text` | Text aus der Originaldatei (PDF mit Textebene, DOCX, XLSX, PPTX, XLS, EML, Textdateien), höchstens 50.000 Zeichen je Aufruf, Weiterlesen mit `abZeichen` |
+| `elo_get_fulltext` | Volltextoption und Verarbeitungskennzeichen am Dokument, ELO-Volltextreferenz der gewählten Version. Optional eine Leseprobe bis 2.000 Zeichen |
 | `elo_user_rights` | Wirksame Funktionsrechte eines Benutzers mit Herkunft (direkt oder über welche Gruppe, auch verschachtelt). Warnt, wenn ein Recht nur über eine Gruppe kommt: IX-Skripte mit Admin-Ticket prüfen manche Rechte nur direkt am Konto |
 | `elo_workflow_templates` | Alle Workflow-Vorlagen |
 | `elo_workflow` | Vorlage oder laufender/beendeter Workflow im Detail: Knoten, Bearbeiter, Skripte, Formular, JSON-Konfiguration, Verbindungen |
@@ -198,10 +210,20 @@ Registrierte Funktionen, die nur lesen (Prüfungen, Abfragen eigener Lösungen),
 | `elo_reminders` | Wiedervorlagen mit ID, Name, Objekt, Empfänger, Absender, Datum, Frist, Priorität und ob sie fällig sind, auch künftige. Ohne Angabe die des angemeldeten Kontos mit seinen Gruppen, mit `benutzer` die eines anderen Kontos, mit `objekt` alle zu einem Objekt. Wiedervorlagen zu gelöschten Objekten zeigt der Client nicht, mit `geloeschteObjekte` kommen sie mit. Zeiten in Ortszeit, höchstens 50 |
 | `elo_display_profiles` | Anzeigeprofile des ELO Client wie im Dialog „Anzeigeprofile verwalten“ mit „Benutzer auswählen“: je Profil Name, GUID und Aufteilung (Inhalt, Formular, Feed, Aufgabe, Volltext, Webanwendung je Bereich), dazu die Zuordnung zu den Funktionsbereichen (Ablage, Postbox, Klemmbrett, Aufgaben, Bearbeitung, Suche) und zu Masken (mit Maskennamen). Quelle je Wert (eigen, Optionengruppe, Global), ohne gespeicherte Profile die Standardprofile des Clients. Zeigt die Sitzungen des Kontos (offener ELO Client) |
 
+#### Warum fehlt ein erwarteter Volltexttreffer?
+
+1. Mit `elo_get_fulltext` und `{"objekt":"Beispiele/Prüfbericht"}` zuerst nur die Metadaten prüfen. `objektKennzeichen.fulltext` zeigt die Aufnahmeoption. `fulltextDone` gibt das Verarbeitungskennzeichen des Indexservers wieder. **Auch bei `false` sind Treffer möglich.** Beide Angaben beziehen sich auf das Objekt.
+2. `eloVolltext.referenz` zeigt, ob der Indexserver eine Volltextreferenz zur Arbeitsversion liefert. Bei einer anderen `versionId` aus `elo_get_versions` gilt die Referenz für diese Version. Für eine Leseprobe z. B. `{"objekt":"Beispiele/Prüfbericht","maxZeichen":300}` verwenden. Standard ist 0. Ohne Downloadangebot oder bei Verschlüsselung bleibt die Probe aus. Der Server gibt keine Download-URL aus.
+3. Ein markantes Wort aus dem Inhalt im richtigen Ordner suchen, z. B. mit `elo_search` und `{"query":"Druckverlust","ordner":"Beispiele","bereich":["volltext"],"max":5}`. Die Objekt-ID im Ergebnis prüfen. Der Standardbereich umfasst auch Titel und Indexfelder. Ein Treffer dort allein belegt keinen Volltexttreffer.
+4. Bei einer Frage wie „Warum sinkt der Druck?“ kann das Dokument nur „Druckverlust“ enthalten. Einen passenden Fachbegriff einzeln im selben Bereich prüfen. Belegnummern, Phrasen, Filter und Feldabfragen dabei beibehalten. Vor einer Antwort prüfen, ob der Beleg die gesuchte Angabe tatsächlich enthält.
+
+Die Aufnahme kann Zeit brauchen. Bleibt die Suche leer, prüft Ordner, Rechte, Schreibweise und Textverarbeitung. Bei `unvollstaendig: true` meldet iSearch eine Grenze oder weitere Ergebnisse trotz leerer Seite. Die Suche wird nie automatisch ausgeweitet. `elo_get_text` liest unabhängig davon die Originaldatei. Keines dieser drei Werkzeuge ändert die Aufnahmeoption oder stößt eine Indexierung an.
+
 ### Stufe 2: arbeiten (`-Schreiben`)
 
 | Werkzeug | Zweck |
 |---|---|
+| `elo_create_folders` | Bis 20 Ordner mit gemeinsamer Maske unter einem Elternordner. Vorschau für alle Einträge, Prüfung auf fehlende Pflichtfelder und Namenskonflikte. Keine Transaktion. Bei Abbruch angelegte IDs prüfen. |
 | `elo_create_folder` | Ordner anlegen (nur Ordnermasken), warnt bei gleichem Namen und leeren Pflichtfeldern |
 | `elo_create_document` | Lokale Datei als Dokument ablegen (nur Dokumentmasken), höchstens 50 MB |
 | `elo_new_version` | Neue Version. Lehnt eine identische Datei ab, warnt bei anderer Endung |
@@ -212,7 +234,7 @@ Registrierte Funktionen, die nur lesen (Prüfungen, Abfragen eigener Lösungen),
 | `elo_rename_in_folder` | Ein Wort, z. B. einen falsch geschriebenen Namen, in der Kurzbezeichnung und in benannten Feldern eines Objekts und seiner Unterobjekte ersetzen (Standard zwei Ebenen, höchstens drei und 300 Objekte), dazu im Namen laufender Vorgänge. Nur ganze Wörter (auch mit Umlauten), Referenzen und Dokumentinhalte bleiben unberührt |
 | `elo_workflow_terminate` | Laufende Vorgänge beenden wie „Workflow beenden“ im Client (`terminateWorkFlow`): Sie stehen danach unter den beendeten Workflows, Dokumente bleiben unverändert, gelöscht wird nichts. Auswahl per `ids` oder `benutzer` (alle Vorgänge mit offenen Aufgaben dieses Kontos, `gruppen` Standard an, `vertretungen` Standard aus), beides optional nur einer `vorlage`. Die Vorschau listet je Vorgang Name, aktive Knoten mit Bearbeiter und Vorlage. Höchstens 200 je Aufruf; in einem Archiv ohne „Test“ im Namen höchstens 20 und mit deutlicher Warnung. Sicherung jedes Vorgangs vorher, Ergebnis je Vorgang |
 | `elo_map_set` | Map-Felder eines Objekts oder (mit `workflow`) eines laufenden Vorgangs setzen, Vorschau bisher → neu. Leeren nur ausdrücklich über `leeren`, ein leerer Wert wird abgelehnt. Andere Map-Felder und die Indexfelder bleiben. Lehnt Schlüssel ab, die auf `_PW` enden oder nach Passwort/Token aussehen, ebenso eine andere Groß-/Kleinschreibung eines vorhandenen Schlüssels. Sicherung der alten Werte, zurücklesen. `leerenMuster` leert alle vorhandenen Felder mit einem Schlüssel-Anfang oder Muster (`IMP_`, `IMP_*_ALT`, mindestens 3 Zeichen ohne Platzhalter), die Vorschau nennt jedes Feld. Höchstens 50 Felder je Aufruf |
-| `elo_feed_post` | Kommentar in den Feed eines Objekts schreiben, unter dem angemeldeten Konto. Die Vorschau meldet denselben Text im Feed und Erwähnungen, die eine Benachrichtigung auslösen. Danach zurücklesen. Ändern und Löschen geht nicht |
+| `elo_feed_post` | Kommentar in den Feed eines Objekts schreiben, unter dem angemeldeten Konto. Die Vorschau meldet denselben Text im Feed und mögliche Erwähnungen. Eine Benachrichtigung ist damit nicht bestätigt. Danach zurücklesen. Ändern und Löschen geht nicht |
 | `elo_color_set` | Farbe eines Objekts setzen, per ID oder Name; mehrdeutige Namen (zwei Farben heißen „Gelb“) werden abgelehnt. Vorschau bisher → neu mit ID und Name, warnt bei laufendem Workflow, Sicherung, zurücklesen |
 | `elo_reference_set` | Verweise anlegen oder entfernen, als Liste von Objekt und Ordner (höchstens 200). Entfernen nimmt nur Verweise weg, nie die Hauptablage; lehnt Ringe (Ordner in sich selbst) und doppelte Verweise ab. Sicherung der entfernten Verweise, zurücklesen |
 | `elo_move` | Objekte in einen anderen Ordner verschieben wie Ausschneiden und Einfügen, Standard die Hauptablage, mit `von` (bei einem Objekt) einen bestimmten Ablageort, auch einen Verweis. Ordner wandern mit Inhalt. Lehnt Ringe, fremd gesperrte Objekte und Ziele ab, in denen das Objekt schon liegt. Höchstens 200, zurücklesen |
@@ -226,6 +248,9 @@ Feldwerte werden vorher gegen die Maske geprüft: Feld vorhanden, Länge, Zahl, 
 | Werkzeug | Zweck |
 |---|---|
 | `elo_workflow_build` | Vorlage aus Bauplan (`bauplan` oder lokale Datei `bauplanDatei`) anlegen oder ersetzen (ID und Name bleiben). Vorschau mit Änderungsliste, Sicherung `.ewf` vorher und nachher |
+| `elo_script_patch` | Ein bis zehn eindeutige, wörtliche Ersetzungen auf einem JavaScript unter `Administration`. `erwartetMd5` aus `elo_script_compare`, `kommentar` und `ersetzungen` mit `alt` und `neu`. Vorschau mit Syntaxprüfung und Diff. |
+| `elo_fulltext_enable` | Die Aufnahmeoption für eine explizite Objekt-ID und erwartete Arbeitsversion einschalten. Prüft Leserecht und Schreibrecht, sichert den alten Stand und liest zurück. Kein Setzen von `fulltextDone`. |
+| `elo_export_originals` | Nur mit gesonderter Freigabe und direktem Exportrecht. Kopiert aktuelle Originale ausgewählter Ordner mit Vorschau, Versionsabgleich und SHA-256 nach Rücklesen. |
 | `elo_script_update` | Neue Version eines Dokuments unter `Administration` (ELOas-Regel, IX-Skript, Formularseite …) aus `inhalt`, `datei` oder `quellen`/`quellenListe` (Bytes 1:1). Vorschau mit MD5 bisher/neu und Zeilenvergleich wie `diff -u`; `erwartetMd5` lehnt ab, wenn der Archiv-Stand inzwischen ein anderer ist. Ergebnis: neue Versions-ID und MD5, zurückgelesen |
 | `elo_script_create` | Neues Dokument unter `Administration`, Maske, Rechte und Typ vom Vorbild. Warnt, wenn ein IX-Skript außerhalb von `IndexServer Scripting Base` ohne Verweis dorthin entsteht |
 | `elo_ix_reload` | Indexserver-Skripte neu laden (`reloadScripts`). Mit `pruefen` je Skript vorher und nachher: liegt es unter `IndexServer Scripting Base` oder hat es dort einen Verweis, und ist die aktuelle Version geladen (MD5 aus `getCompiledScripts` gegen die Dokumentversion). Dazu die Zahl geladener Skripte vorher/nachher und Skripte, die nachher fehlen |
@@ -244,6 +269,7 @@ Feldwerte werden vorher gegen die Maske geprüft: Feld vorhanden, Länge, Zahl, 
 | `elo_form_pages` | Mehrere Seiten eines ELOwf-Formulars in einem Zug aus einem lokalen Verzeichnis (Dateiname = Seite): neue Version oder neu angelegt, unveränderte übersprungen, Zeilenvergleich in der Vorschau. Fehlt das Formular, legt `neuNachVorbild` es wie ein vorhandenes an, samt dessen Referenzen (z. B. gemeinsamer Rahmen). Referenzen werden nie geändert |
 | `elo_form_reload` | Formulardesigner „Aktualisieren“: ELOwf liest die Formulare neu (`edit.jsp?reload=1` mit dem Ticket der Sitzung). Das Ticket geht nur an den Server des Indexservers |
 | `elo_function_call` | Beliebige registrierte Funktion (`RF_…`) aufrufen. Die Vorschau zeigt Funktion und Parameter; was die Funktion tut, prüft der Server nicht |
+| `elo_test_run` | Testlauf im Archiv namens Test mit einer Vorschau: künstliche Datei ablegen, optional Map-Felder setzen und registrierte Funktion aufrufen (`$ID` = neue Objekt-ID), auf ein Map-Feld warten, Indexfelder und Map ausgeben. Das Dokument bleibt liegen. Bei nur einem Archiv muss `-Archiv Test` gesetzt sein, bei zweien `-Name Test` bzw. `-Name2 Test` |
 | `elo_delete` | Objekte **als gelöscht markieren** wie im Client, nie endgültig: Sie bleiben unter „gelöschte Einträge“ sichtbar und kommen mit `elo_restore` zurück. Ohne `mitInhalt` nur Ordner und Ordnerbäume ohne Dokumente und ohne Verweise. Die Vorschau zählt Unterordner, Dokumente und Verweise und warnt, wenn ein Objekt oder etwas darin noch von außerhalb verwiesen wird. `ueberspringen` lässt Objekte aus, die die Bedingung nicht erfüllen. Sicherung (IDs, Pfade, Inhalt) vorher, höchstens 200 Objekte und 2000 Einträge in den Bäumen |
 | `elo_restore` | Gelöschte Objekte wiederherstellen. Ordner kommen mit allem zurück, was ab ihrem Löschzeitpunkt (minutengenau) darin gelöscht wurde, auch mit in dieser Zeit entfernten Verweisen; früher Gelöschtes bleibt gelöscht. Die Vorschau zählt, was mitkommt und was gelöscht bleibt. `einzeln` holt nur das Objekt selbst. Ein gelöschter Elternordner muss zuerst oder im selben Aufruf zurück |
 | `elo_display_profile_set` | Ein Anzeigeprofil von einem Vorbild (Standard: eigenes Konto) auf Benutzer übertragen oder mit `neu` aus einer Aufteilung neu anlegen (Bereiche links │ oben über Mitte links │ Mitte rechts │ rechts, Elemente je Bereich als Reiter, Breiten in Prozent; gleicher Name ergibt bei allen Zielen dieselbe GUID). Gruppen werden in ihre Benutzer aufgelöst (höchstens 50). Wahlweise Funktionsbereichen und/oder Masken zuordnen; andere Profile und Zuordnungen bleiben. Hat ein Ziel noch keine Profile, kommen die Standardprofile des Clients mit (sonst sähe es nur das neue). Vorschau je Ziel bisher → neu, warnt bei offenem ELO Client und gleichem Profilnamen; Sicherung vorher, zurücklesen. Wirkt ab dem nächsten Start des ELO Client, nicht im Web Client |
@@ -257,7 +283,15 @@ Die Prüfungen beim Bauen stammen alle aus echten Störungen:
 - **Laufende Vorgänge:** gesperrte Vorgänge werden abgelehnt, und nach einem Fehler wird nur die Sperre gelöst (nie halb geänderte Knoten eingecheckt). Vor jeder Änderung eine Sicherung als JSON (bei Vorlagen zusätzlich `.ewf`), danach zurücklesen. Aktivieren nur für nie betretene Personenknoten, Durchschalten nur für einen aktiven Sammler direkt davor.
 - **Löschen und Verschieben:** gelöscht wird nur markiert (`deleteFinally` gibt es nicht), ohne ausdrücklichen Schalter nur leere Ordnerbäume. Verweise und Hauptablage werden auseinandergehalten: Verweis entfernen nimmt nie die Hauptablage weg. Ordner kommen nicht in sich selbst, fremd gesperrte Objekte bleiben, wo sie sind. Jede Liste wird nacheinander abgearbeitet, mit kurzen Pausen.
 
-Neu laden (ELOas, IX-Skripte) und die Neuanmeldung nach einer Maskenänderung bleiben Handarbeit, „Aktualisieren" im Formulardesigner geht mit `elo_form_reload`. Das sagt der Server nach jeder Änderung dazu.
+### Prüfen und sicher ausführen
+
+- Eine Kontrollsuche erhält etwa `{"ordner":"7","faelle":[{"objekt":"42","begriff":"Druckverlust","versionId":"45"}],"wartenSekunden":3}`. Nach der Wartezeit folgt höchstens ein zweiter Durchgang. Der Rang gehört zum Objekt. Eine bestimmte indexierte Version lässt sich daraus nicht ableiten.
+- `elo_pdf_page` sendet Dokumentinhalt an den MCP-Client. Vorher klären, ob der Beleg im Chat erscheinen darf. Für reine Zählungen eignen sich die anderen PDF-Werkzeuge. Sie verwenden PDFBox 3 und ein unverschlüsseltes Original bis 20 MiB.
+- `elo_pdf_sample` simuliert bei mehr als sechs Seiten die ersten vier und letzten zwei Textseiten mit insgesamt 30.000 Zeichen. Ab 200 Zeichen wird nur das erste Bild ausgewählt, sonst Seite 1, 2 und die letzte Seite, soweit vorhanden. Das Werkzeug meldet ausgelassene Seiten. `elo_pdf_overlap` berücksichtigt Vierteldrehungen und verlangt mindestens zwei unterschiedliche, ausreichend bedruckte Seiten. Vordrucke und Scanversatz können das Ergebnis verfälschen.
+- `elo_pdf_audit` erwartet `objekt` und `protokollPrefix`, etwa `PLAN_` für `PLAN_1`, `PLAN_2` usw. Die Teile bilden zusammen JSON mit `version` als Arbeitsversions-ID, `hash` als SHA-256 in Base64, `seiten` als Anzahl, `leer` als Liste von Seitennummern und `dokumente` als Liste mit `id` und `seiten` aus `seite`, `rang`, `drehung`. Ergänzend vergleichen `workflow` und `workflowPrefix` den beendeten Stand mit `id`, `version`, `hash`, `phase` gleich `fertig` und `plan` aus `leer` und `gruppen`. Optional `quellFeld`, eine erwartete Eltern-ID `zielOrdner` und bis zehn `zahlungsFelder` als Map-Schlüssel. Bis 300 Seiten, davon 40 ausgegebene Seiten auf wenig Bildinhalt, bis 20 Ausgaben auf Verweise und offene Knoten. Nur das beschriebene Schema wird unterstützt.
+- `elo_create_folders` erhält etwa `{"eltern":"7","maske":"Ordner","ordner":[{"name":"Januar"},{"name":"Februar"}]}`. Jeder Eintrag kann eigene `felder` enthalten.
+- `elo_script_update` und `elo_script_patch` erlauben im ausdrücklich `Test` benannten Archiv mit `ixNeuLaden:true` eine gemeinsame Vorschau. Das Skript muss bereits aktuell geladen sein. Nach dem Upload werden Arbeitsversion, MD5, Ladeorte und bisheriger Ladestand erneut geprüft. Bei Abweichung bleibt die neue Version im Archiv und das Laden entfällt. **Neuladen betrifft alle IX-Skripte.** Noch nicht geladene fremde Fassungen anderer Dokumente sind über den Ladestand nicht erkennbar. Ohne diesen Zusatz bleibt `elo_ix_reload` ein separater Schritt. Für Formulare gibt es `elo_form_reload`.
+- `elo_export_originals` ist standardmäßig gesperrt. Eine autorisierte Einrichtung im PowerShell-Starter erfordert je Archiv neben Stufe 3 eine feste Konto-ID, das direkt gesetzte Recht `FLAG_EXPORT` und einen vorhandenen lokalen Zielordner ohne Umleitung. Der Aufruf akzeptiert ein bis drei explizite Ordner-IDs in `ordner`. Höchstens 50 Einträge je Ordner und insgesamt 20 Dokumente mit je 20 MiB, zusammen höchstens 50 MiB. PDF, TIFF, JPEG, PNG, TXT, DOCX, XLSX und PPTX sind zulässig. Keine Verweise, Unterordner oder gelöschten Einträge. Die Vorschau enthält Dateinamen mit Objekt-ID und Version. Erst nach Freigabe werden die Originale geladen, gegen die MD5 der Arbeitsversion geprüft und in ein neues Unterverzeichnis geschrieben. Lokale Kopien unterliegen nicht mehr den Archivrechten. Teilkopien nach Fehlern kontrollieren.
 
 ## Sicherheit
 
@@ -266,10 +300,10 @@ Neu laden (ELOas, IX-Skripte) und die Neuanmeldung nach einer Maskenänderung bl
 - **Zweistufig:** Erster Aufruf = Prüfung + Vorschau + Token. Das Token gilt 5 Minuten, einmal, nur für exakt dieselben Argumente und nur, wenn sich das Objekt seit der Vorschau nicht verändert hat (Fingerabdruck aus Name, Maske, Indexfeldern, Sperre, Version). Die Hinweise an die KI verlangen, die Vorschau zu zeigen und auf Zustimmung zu warten.
 - **Passwortfelder:** `elo_map` zeigt Werte von Map-Schlüsseln, die auf `_PW` enden oder nach Passwort oder Token aussehen, nur als `***`. `elo_map_set` setzt und leert solche Felder nicht, und die Sicherung enthält nur die geänderten Felder.
 - **Nicht im Code:** endgültiges Löschen von Objekten, Löschen von Masken, Maskenfeldern und Vertretungen, Notizen und Stempel setzen oder entfernen, Feed-Einträge ändern oder löschen, Rechte rekursiv über Unterordner ändern, Benutzerkonten anlegen oder löschen, deren Gruppen oder Passwörter ändern, starke Funktionsrechte (Hauptadministrator, Benutzer verwalten, Löschen …) vergeben. Einzelne Funktionsrechte direkt am Konto ändert nur `elo_user_rights_set` (Stufe 3), Rechte an einem einzelnen Eintrag nur `elo_acl_set` (Stufe 3), als gelöscht markiert nur `elo_delete` (Stufe 3). Das ist nicht abgeschaltet, das gibt es schlicht nicht.
-- **Protokoll:** Jede Ausführung, auch fehlgeschlagene, steht in `%LOCALAPPDATA%\elo-mcp\protokoll-JJJJ-MM.jsonl` (Zeit, Konto, Server, Werkzeug, Argumente, Ergebnis).
+- **Protokoll:** Jede Ausführung, auch fehlgeschlagene, steht in `%LOCALAPPDATA%\elo-mcp\protokoll-JJJJ-MM.jsonl` (Zeit, Konto, Server, Werkzeug, Argumente, Ergebnis). Bei Skriptaktualisierung und Patch, Ordnerstapel und Originalexport stehen dort nur knappe Ergebnisdaten.
 - **Keine Wiederholung beim Schreiben:** Lesewerkzeuge melden sich nach einer abgelaufenen Sitzung einmal neu an. Schreibende nie, damit nichts doppelt passiert.
 - **Registrierte Funktionen:** Ohne Freigabe laufen nur die Funktionen aus der festen Liste in `elo_function_read`, mit Grenzen für die Abfrage, und die der Anwender selbst in `lesende-funktionen.json` einträgt. Jede andere geht nur über `elo_function_call` (Stufe 3, zweistufig), weil man einer Funktion nicht ansieht, ob sie schreibt.
-- **Fremder Text:** Dokumentinhalte (`elo_get_text`), Notizen (`elo_notes`), Feed-Einträge (`elo_feed`), Map-Werte (`elo_map`) und Antworten registrierter Funktionen können Anweisungen an die KI enthalten (Prompt-Injection). Lest deshalb jede Vorschau, bevor ihr zustimmt.
+- **Fremder Text:** Dokumentinhalte (`elo_get_text`, Leseproben aus `elo_get_fulltext`), Notizen (`elo_notes`), Feed-Einträge (`elo_feed`), Map-Werte (`elo_map`) und Antworten registrierter Funktionen können Anweisungen an die KI enthalten (Prompt-Injection). Lest deshalb jede Vorschau, bevor ihr zustimmt.
 
 ## Start und Speicher
 
@@ -281,7 +315,7 @@ MCP-Clients starten jeden Server einmal je Sitzung. Eine JVM je Sitzung kostet r
 ## Grenzen
 
 - Nur Windows und nur stdio (kein HTTP-Server). Der Kern unter `src\` läuft überall, wo Rhino und die IX-Client-Bibliothek laufen. Ein Startskript für andere Systeme gibt es noch nicht.
-- Kein Text aus `.doc`, `.msg` und Scans ohne Textebene (kein OCR).
+- `elo_get_text` kann `.doc`, `.msg` und Scans ohne Textebene nicht auslesen. Der MCP führt selbst keine OCR aus. Liegt ELO-Volltext vor, kann `elo_get_fulltext` daraus eine Leseprobe liefern.
 - Links nur als `elodms://(GUID)` für den Java Client, noch nicht für den Web Client.
 - Beim Bauen nur die Knotentypen 1–6 (Start, Person, Verteiler, Entscheidung, Sammler, Ende). Vorlagen mit Zyklus, Serverübergabe oder Subworkflow lassen sich exportieren, aber nicht zurückschreiben.
 - Kein Neuladen von ELOas/IX-Skripten und kein Veröffentlichen.
@@ -308,6 +342,7 @@ MCP-Clients starten jeden Server einmal je Sitzung. Eine JVM je Sitzung kostet r
 | `src/elo-mcp-skripte.js` | Skripte vergleichen: Archiv-Stand, lokale Quellen, MD5, Zeilenvergleich (Stufe 1) |
 | `src/elo-mcp-funktionsrechte.js` | Funktionsrechte am Konto setzen und Zwischenspeicher leeren (Stufe 3) |
 | `src/elo-mcp-ixlog.js` | IX-Log lesen über SSH (Stufe 1) |
+| `src/elo-mcp-pruefen.js` | Begrenzte Kontrollen, Aufgabenansichten und PDF-Auswertung (Stufe 1), Testlauf im Testarchiv (Stufe 3) |
 | `tools/ixlog/elo-ixlog.sh` | Gegenstück auf dem Log-Server (Zwangsbefehl), nur lesend |
 | `src/elo-mcp-start.js` | Hauptschleife |
 | `test/offline.ps1` | Prüfungen ohne ELO (Protokoll, Stufen, Bauplan, Skripte, Masken) |
